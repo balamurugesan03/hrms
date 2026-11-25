@@ -19,6 +19,8 @@ const Expense = require('../models/Expense');
 const Asset = require('../models/Asset');
 const Job = require('../models/Job');
 const Performance = require('../models/Performance');
+const Project = require('../models/Project');
+const Task = require('../models/Task');
 const Announcement = require('../models/Announcement');
 const Notification = require('../models/Notification');
 
@@ -74,6 +76,13 @@ const MODULES = {
   performance: {
     label: 'Performance',
     collections: [{ name: 'performance', model: Performance, dateField: 'reviewDate' }],
+  },
+  projects: {
+    label: 'Projects & Tasks',
+    collections: [
+      { name: 'projects', model: Project, dateField: 'createdAt' },
+      { name: 'tasks', model: Task, dateField: 'createdAt' },
+    ],
   },
   announcements: {
     label: 'Announcements & Notifications',

@@ -199,4 +199,23 @@ export const backupApi = {
 export const companyApi = {
   get: () => api.get('/company'),
   update: (formData) => api.put('/company', formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
+  branding: () => api.get('/company/branding'),
+};
+
+// Project management: projects, tasks, progress/result updates and reviews
+export const projectApi = {
+  getAll: (params) => api.get('/projects', { params }),
+  getSummary: () => api.get('/projects/summary'),
+  getById: (id) => api.get(`/projects/${id}`),
+  create: (data) => api.post('/projects', data),
+  update: (id, data) => api.put(`/projects/${id}`, data),
+  delete: (id) => api.delete(`/projects/${id}`),
+  memberOptions: () => api.get('/projects/member-options'),
+  myTasks: (params) => api.get('/projects/tasks/my', { params }),
+  getTask: (taskId) => api.get(`/projects/tasks/${taskId}`),
+  createTask: (projectId, data) => api.post(`/projects/${projectId}/tasks`, data),
+  updateTask: (taskId, data) => api.put(`/projects/tasks/${taskId}`, data),
+  deleteTask: (taskId) => api.delete(`/projects/tasks/${taskId}`),
+  addUpdate: (taskId, data) => api.post(`/projects/tasks/${taskId}/updates`, data),
+  review: (taskId, data) => api.put(`/projects/tasks/${taskId}/review`, data),
 };

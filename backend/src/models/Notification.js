@@ -7,7 +7,7 @@ const notificationSchema = new mongoose.Schema(
     message: { type: String, trim: true },
     type: {
       type: String,
-      enum: ['leave', 'expense', 'payroll', 'announcement', 'attendance', 'permission', 'performance', 'general'],
+      enum: ['leave', 'expense', 'payroll', 'announcement', 'attendance', 'permission', 'performance', 'project', 'general'],
       default: 'general',
     },
     link: { type: String },

@@ -12,6 +12,7 @@ import CampaignIcon from '@mui/icons-material/Campaign';
 import EventNoteIcon from '@mui/icons-material/EventNote';
 import StarIcon from '@mui/icons-material/Star';
 import InfoIcon from '@mui/icons-material/Info';
+import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import { useNavigate } from 'react-router-dom';
 import { notificationApi } from '../../api/index';
 
@@ -24,6 +25,7 @@ const TYPE_META = {
   announcement: { icon: <CampaignIcon fontSize="small" />, color: '#1976d2' },
   attendance: { icon: <EventNoteIcon fontSize="small" />, color: '#3b82f6' },
   performance: { icon: <StarIcon fontSize="small" />, color: '#ef4444' },
+  project: { icon: <AccountTreeIcon fontSize="small" />, color: '#0ea5e9' },
   general: { icon: <InfoIcon fontSize="small" />, color: '#64748b' },
 };
 

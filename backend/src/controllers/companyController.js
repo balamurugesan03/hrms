@@ -21,6 +21,16 @@ const getCompany = async (req, res, next) => {
   }
 };
 
+// Public branding for the login page: only name, tagline and logo
+const getBranding = async (req, res, next) => {
+  try {
+    const c = await getCompanyDetails();
+    ApiResponse.success(res, { companyName: c.companyName, tagline: c.tagline || '', logo: c.logo || null });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // Super Admin only. Multipart: text fields, `address` as JSON, optional `logo` file, `removeLogo=true`
 const updateCompany = async (req, res, next) => {
   const uploaded = req.file?.filename;
@@ -56,4 +66,4 @@ const updateCompany = async (req, res, next) => {
   }
 };
 
-module.exports = { getCompany, updateCompany, getCompanyDetails };
+module.exports = { getCompany, getBranding, updateCompany, getCompanyDetails };

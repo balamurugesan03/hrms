@@ -36,6 +36,8 @@ import BackupPage from './pages/backup/BackupPage';
 import SettingsPage from './pages/settings/SettingsPage';
 import AnnouncementsPage from './pages/announcements/AnnouncementsPage';
 import ProfilePage from './pages/profile/ProfilePage';
+import ProjectsPage from './pages/projects/ProjectsPage';
+import ProjectDetail from './pages/projects/ProjectDetail';
 
 const Loader = () => (
   <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
@@ -96,6 +98,8 @@ const App = () => {
                 <Route path="assets" element={<ProtectedRoute roles={['super_admin', 'hr_manager']}><AssetPage /></ProtectedRoute>} />
                 <Route path="recruitment" element={<ProtectedRoute roles={['super_admin', 'hr_manager']}><RecruitmentPage /></ProtectedRoute>} />
                 <Route path="performance" element={<PerformancePage />} />
+                <Route path="projects" element={<ProjectsPage />} />
+                <Route path="projects/:id" element={<ProjectDetail />} />
                 <Route path="documents" element={<ProtectedRoute roles={['super_admin', 'hr_manager']}><DocumentsPage /></ProtectedRoute>} />
                 <Route path="reports" element={<ProtectedRoute roles={['super_admin', 'hr_manager']}><ReportsPage /></ProtectedRoute>} />
                 <Route path="backup" element={<ProtectedRoute roles={['super_admin']}><BackupPage /></ProtectedRoute>} />

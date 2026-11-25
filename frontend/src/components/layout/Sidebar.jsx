@@ -28,6 +28,7 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import MenuOpenIcon from '@mui/icons-material/MenuOpen';
 import CampaignIcon from '@mui/icons-material/Campaign';
 import BackupIcon from '@mui/icons-material/Backup';
+import AccountTreeIcon from '@mui/icons-material/AccountTree';
 
 const NAV_ITEMS = [
   { label: 'Dashboard', icon: <DashboardIcon />, path: '/dashboard', roles: ['super_admin', 'hr_manager', 'employee'] },
@@ -45,6 +46,7 @@ const NAV_ITEMS = [
   },
   { label: 'Employees', icon: <PeopleIcon />, path: '/employees', roles: ['super_admin', 'hr_manager'] },
   { label: 'My Profile', icon: <PeopleIcon />, path: '/profile', roles: ['employee'] },
+  { label: 'Projects', icon: <AccountTreeIcon />, path: '/projects', roles: ['super_admin', 'hr_manager', 'employee'] },
   { label: 'Attendance', icon: <EventNoteIcon />, path: '/attendance', roles: ['super_admin', 'hr_manager', 'employee'] },
   { label: 'Leave', icon: <BeachAccessIcon />, path: '/leave', roles: ['super_admin', 'hr_manager', 'employee'] },
   { label: 'Payroll', icon: <PaymentsIcon />, path: '/payroll', roles: ['super_admin', 'hr_manager', 'employee'] },

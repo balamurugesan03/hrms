@@ -19,6 +19,7 @@ import CheckInCard from '../../components/dashboard/CheckInCard';
 import AnnouncementsCard from '../../components/dashboard/AnnouncementsCard';
 import CelebrationsCard from '../../components/dashboard/CelebrationsCard';
 import MySummary from '../../components/dashboard/MySummary';
+import MyTasksCard from '../../components/dashboard/MyTasksCard';
 import { useAuth } from '../../contexts/AuthContext';
 import { formatCurrency, formatDate } from '../../utils/helpers';
 
@@ -130,6 +131,7 @@ const Dashboard = () => {
         <>
           <MySummary />
           <Grid container spacing={2.5}>
+            {user?.employee && <Grid item xs={12} md={6}><MyTasksCard /></Grid>}
             <Grid item xs={12} md={6}>{holidaysCard}</Grid>
           </Grid>
         </>

@@ -27,7 +27,9 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    // A failed sign-in is a 401 too: let the login form show the message instead of reloading the page
+    const isLoginCall = originalRequest?.url?.includes('/auth/login');
+    if (error.response?.status === 401 && !originalRequest._retry && !isLoginCall) {
       const refreshToken = localStorage.getItem('refreshToken');
       if (!refreshToken) {
         localStorage.clear();
