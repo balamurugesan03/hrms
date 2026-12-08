@@ -3,7 +3,20 @@ const User = require('../models/User');
 const ApiError = require('../utils/ApiError');
 const { paginate, buildSearchQuery } = require('../utils/pagination');
 const { generateEmployeeId } = require('../utils/generateId');
+const { applyStructureToPayrolls, STRUCTURE_FIELDS } = require('./payrollCalculator');
 const XLSX = require('xlsx');
+
+// Gross Salary is the fixed monthly total, so Basic + DA can never exceed it
+const checkSalaryStructure = (data, current = {}) => {
+  const pick = (f) => (f in data ? data[f] : current[f]);
+  const gross = Number(pick('salary')) || 0;
+  const basicDA = (Number(pick('basicSalary')) || 0) + (Number(pick('da')) || 0);
+  if (gross && basicDA > gross) throw new ApiError(`Basic + DA (Rs. ${basicDA}) cannot be more than the Gross Salary (Rs. ${gross})`, 400);
+  ['pfRate', 'esiRate'].forEach((f) => {
+    const v = data[f];
+    if (v !== undefined && v !== null && v !== '' && (Number(v) < 0 || Number(v) > 100)) throw new ApiError('PF % and ESI % must be between 0 and 100', 400);
+  });
+};
 const path = require('path');
 
 const POPULATE_FIELDS = [
@@ -38,6 +51,7 @@ const createEmployee = async ({ password, ...data }, userId, photoPath) => {
   if (data.email && !password) throw new ApiError('Login password is required', 400);
   if (!data.shift) throw new ApiError('Shift is required', 400);
   if (!data.reportingManagers?.length) throw new ApiError('Select at least one reporting manager', 400);
+  checkSalaryStructure(data);
   checkPassword(password);
   data.reportingManagers = await checkApprovers(data.reportingManagers, 'Reporting managers');
   data.lateApprovers = await checkApprovers(data.lateApprovers || [], 'Late approvers');
@@ -105,6 +119,7 @@ const updateEmployee = async (id, { password, ...data }, photoPath) => {
   checkPassword(password);
   const employee = await Employee.findById(id);
   if (!employee) throw new ApiError('Employee not found', 404);
+  checkSalaryStructure(data, employee);
   if (data.reportingManagers !== undefined) {
     if (!data.reportingManagers?.length) throw new ApiError('Select at least one reporting manager', 400);
     data.reportingManagers = await checkApprovers(data.reportingManagers, 'Reporting managers', employee.user);
@@ -122,7 +137,11 @@ const updateEmployee = async (id, { password, ...data }, photoPath) => {
 
   if (photoPath) data.photo = photoPath;
 
-  return Employee.findByIdAndUpdate(id, data, { new: true, runValidators: true }).populate(POPULATE_FIELDS);
+  const updated = await Employee.findByIdAndUpdate(id, data, { new: true, runValidators: true }).populate(POPULATE_FIELDS);
+  // Salary structure changed: bring this employee's unpaid payrolls up to date
+  const structureChanged = STRUCTURE_FIELDS.some((f) => f in data && String(data[f] ?? '') !== String(employee[f] ?? ''));
+  if (structureChanged) await applyStructureToPayrolls(updated);
+  return updated;
 };
 
 const deleteEmployee = async (id) => {

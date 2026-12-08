@@ -104,6 +104,7 @@ const generatePayslip = (payroll, res, companyInfo = {}) => {
   // Earnings & deductions tables side by side
   const earnings = [['Basic Salary', payroll.basicSalary], ...(payroll.allowances || []).map((a) => [a.name, a.amount])];
   if (payroll.overtimePay) earnings.push(['Overtime Pay', payroll.overtimePay]);
+  if (payroll.bonus) earnings.push(['Bonus', payroll.bonus]);
   const deductions = (payroll.deductions || []).map((d) => [d.name, d.amount]);
 
   const tableW = (width - 20) / 2;

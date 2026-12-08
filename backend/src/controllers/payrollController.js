@@ -6,7 +6,8 @@ const { paginate } = require('../utils/pagination');
 const { notifyEmployee } = require('../utils/notify');
 const { generatePayslip } = require('../utils/payslipPdf');
 const {
-  computeAttendanceSummary, computeSalary, payrollFields, recalcPayroll, refreshIfStale, esiRuleFor, ESI_NEW_RULE_FROM,
+  computeAttendanceSummary, computeSalary, balanceStructure, payrollFields, recalcPayroll, refreshIfStale, esiRuleFor, ESI_NEW_RULE_FROM,
+  DEFAULT_PF_RATE, DEFAULT_ESI_RATE, ESI_EMPLOYER_RATE,
 } = require('../services/payrollCalculator');
 const { dayKey } = require('../utils/time');
 const { getCompanyDetails } = require('./companyController');
@@ -27,10 +28,12 @@ const previewPayroll = async (req, res, next) => {
     if (!employee || !month || !year) throw new ApiError('employee, month and year are required', 400);
     const { employee: emp, summary, days } = await computeAttendanceSummary(employee, Number(month), Number(year));
     // The saved structure lets the form reopen a processed payroll with the same figures
-    const existing = await Payroll.findOne({ employee, month, year }).select('status basicSalary allowances deductions overtimePay remarks').lean();
+    const existing = await Payroll.findOne({ employee, month, year })
+      .select('status monthlyGross basicSalary da allowances deductions overtimePay bonus pfSalary esiSalary pfRate esiRate remarks').lean();
     ApiResponse.success(res, {
       employee: emp, summary, days, existingStatus: existing?.status || null, existing,
       esiRule: esiRuleFor(emp.joiningDate), esiNewRuleFrom: dayKey(ESI_NEW_RULE_FROM),
+      rates: { pf: DEFAULT_PF_RATE, esi: DEFAULT_ESI_RATE, esiEmployer: ESI_EMPLOYER_RATE },
     });
   } catch (error) {
     next(error);
@@ -39,11 +42,19 @@ const previewPayroll = async (req, res, next) => {
 
 const processPayroll = async (req, res, next) => {
   try {
-    const { employee, basicSalary, allowances = [], deductions = [], overtimePay = 0, remarks } = req.body;
+    const {
+      employee, basicSalary, monthlyGross, da = 0, allowances = [], deductions = [], overtimePay = 0, bonus = 0, remarks,
+    } = req.body;
     const month = Number(req.body.month);
     const year = Number(req.body.year);
     if (!employee || !month || !year || basicSalary == null || basicSalary === '') {
       throw new ApiError('Employee, month, year and basic salary are required', 400);
+    }
+    if (!(Number(monthlyGross) > 0)) throw new ApiError('Gross Salary is required', 400);
+    const optional = (v) => (v === '' || v == null ? undefined : Number(v));
+    const rates = { pfRate: optional(req.body.pfRate), esiRate: optional(req.body.esiRate) };
+    if ([rates.pfRate, rates.esiRate].some((r) => r != null && (Number.isNaN(r) || r < 0 || r > 100))) {
+      throw new ApiError('PF % and ESI % must be between 0 and 100', 400);
     }
 
     // Draft / processed payroll can be re-processed (e.g. after attendance corrections); paid payroll is final
@@ -51,15 +62,23 @@ const processPayroll = async (req, res, next) => {
     if (existing?.status === 'paid') throw new ApiError('Payroll for this month is already paid and cannot be changed', 400);
 
     const { employee: emp, summary } = await computeAttendanceSummary(employee, month, year);
-    const cleanAllowances = allowances.filter((x) => x?.name && Number(x.amount) > 0).map((x) => ({ name: x.name, amount: Number(x.amount) }));
+    // Gross is fixed: DA + named allowances + an automatic balance row make the earnings equal the Gross
+    const cleanAllowances = balanceStructure({ monthlyGross: Number(monthlyGross), basicSalary: Number(basicSalary), da: Number(da) || 0, allowances });
     const cleanDeductions = deductions.filter((x) => x?.name && Number(x.amount) > 0).map((x) => ({ name: x.name, amount: Number(x.amount) }));
-    const pay = computeSalary({ basicSalary: Number(basicSalary), allowances: cleanAllowances, deductions: cleanDeductions, overtimePay: Number(overtimePay) || 0 }, summary, emp);
+    const structure = {
+      pfSalary: optional(req.body.pfSalary), esiSalary: optional(req.body.esiSalary), ...rates,
+    };
+    const pay = computeSalary({
+      basicSalary: Number(basicSalary), allowances: cleanAllowances, deductions: cleanDeductions,
+      overtimePay: Number(overtimePay) || 0, bonus: Number(bonus) || 0, ...structure,
+    }, summary, emp);
 
     const data = {
       employee, month, year,
       basicSalary: Number(basicSalary),
       allowances: cleanAllowances,
       overtimePay: Number(overtimePay) || 0,
+      ...structure,
       ...payrollFields(summary, pay),
       attendanceSyncedAt: new Date(),
       status: 'processed',

@@ -20,45 +20,78 @@ import toast from 'react-hot-toast';
 
 const fmtMins = (mins = 0) => `${Math.floor(mins / 60)}h ${mins % 60}m`;
 
-// Statutory amounts — same formulas as the server (services/payrollCalculator.js)
+// Same formulas as the server (services/payrollCalculator.js)
 const isDA = (name = '') => /^\s*(da\b|dearness)/i.test(name);
+const BALANCE_NAME = 'Other Allowance';
 const ESI_ROW = /^ESI\b/i;
 const PF_ROW = /^(E?PF\b|provident)/i;
-// PF and ESI are charged on the Basic + DA earned for the payable days (payRatio = payable / period days)
-const statutoryFor = ({ basicSalary, allowances, fixedGross, salaryEarned, esiRule, payRatio = 1 }) => {
-  const basicDA = (Number(basicSalary) || 0) + allowances.filter((a) => isDA(a.name)).reduce((n, a) => n + (Number(a.amount) || 0), 0);
-  const earnedBasicDA = Math.round(basicDA * payRatio);
-  const esi = esiRule === 'new'
-    ? (basicDA > 21000 ? 0 : earnedBasicDA * 0.0075)
-    : (fixedGross > 21000 ? 0 : salaryEarned * 0.0075);
+const ESI_WAGE_LIMIT = 21000;
+const num = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? null : Number(v));
+const sumRows = (rows) => rows.reduce((n, r) => n + (Number(r.amount) || 0), 0);
+
+/**
+ * Gross is fixed. LOP = Gross / period days × LOP days; Payable Gross = Gross − LOP;
+ * PF = PF Salary × payable ratio × PF %; ESI = ESI Salary × payable ratio × ESI % (0 above Rs. 21,000);
+ * Net = Payable Gross + Overtime + Bonus − PF − ESI − other deductions.
+ */
+const calcPayroll = (form, summary, esiRule, defaults) => {
+  const gross = Number(form.monthlyGross) || 0;
+  const basic = Number(form.basicSalary) || 0;
+  const da = Number(form.da) || 0;
+  const named = form.allowances.filter((a) => a.name && Number(a.amount) > 0 && !isDA(a.name) && a.name !== BALANCE_NAME);
+  const balance = gross - basic - da - sumRows(named); // "Other Allowance": the rest of the Gross
+  const basicDA = basic + da;
+  const days = summary?.daysInPeriod || 0;
+  const lopDays = summary?.lopDays || 0;
+  const payableDays = days ? Math.max(0, days - lopDays) : 0;
+  const payRatio = days ? payableDays / days : 1;
+  const payableGross = Math.round(gross * payRatio);
+  const lop = gross - payableGross;
+  const pfSalary = num(form.pfSalary) ?? basicDA;
+  const esiSalary = num(form.esiSalary) ?? (esiRule === 'new' ? basicDA : gross);
+  const pfRate = num(form.pfRate) ?? defaults.pf;
+  const esiRate = num(form.esiRate) ?? defaults.esi;
+  const pfWage = Math.round(pfSalary * payRatio);
+  const esiWage = esiSalary > 0 && esiSalary <= ESI_WAGE_LIMIT ? Math.round(esiSalary * payRatio) : 0;
+  const pf = Math.round((pfWage * pfRate) / 100);
+  const esi = Math.round((esiWage * esiRate) / 100);
+  const otherDeductions = sumRows(form.deductions.filter((d) => d.name && !ESI_ROW.test(d.name) && !PF_ROW.test(d.name) && !/^Loss of Pay/.test(d.name)));
+  const overtime = Number(form.overtimePay) || 0;
+  const bonus = Number(form.bonus) || 0;
   return {
-    basicDA, earnedBasicDA, esiRule, pf: Math.round(earnedBasicDA * 0.12), esi: Math.round(esi),
+    gross, balance, basicDA, payableDays, payRatio, payableGross, lop, perDay: days ? gross / days : 0,
+    pfSalary, esiSalary, pfRate, esiRate, pfWage, esiWage, pf, esi, otherDeductions, overtime, bonus,
+    net: Math.max(0, payableGross + overtime + bonus - pf - esi - otherDeductions),
+    employerEsi: Math.round((esiWage * defaults.esiEmployer) / 100),
     contributions: [
-      { name: 'Bonus (8.33%)', amount: Math.round(basicDA * 0.0833) },
+      { name: 'Statutory Bonus (8.33%)', amount: Math.round(basicDA * 0.0833) },
       { name: 'EL', amount: Math.round((basicDA / 26) * 1.3) },
       { name: 'Gratuity', amount: Math.round(((basicDA / 26) * 15) / 12) },
     ],
   };
 };
 
-// Default structure from the employee's monthly salary (editable)
-const structureFor = (salary = 0) => ({
-  grossSalary: salary,
-  basicSalary: Math.round(salary * 0.5),
-  allowances: [
-    { name: 'HRA', amount: Math.round(salary * 0.2) },
-    { name: 'Special Allowance', amount: Math.round(salary * 0.25) },
-    { name: 'Transport', amount: Math.round(salary * 0.05) },
-  ],
-  // PF is calculated automatically on Basic + DA
-  deductions: [
-    { name: 'Professional Tax', amount: salary ? 200 : 0 },
-  ],
-});
+const DEFAULT_RATES = { pf: 12, esi: 0.75, esiEmployer: 3.25 };
+
+// Structure from the employee's salary settings (editable for this month). Without a Basic, use 50% of Gross.
+const structureFor = (emp = {}) => {
+  const gross = Number(emp.salary) || 0;
+  return {
+    monthlyGross: gross,
+    basicSalary: emp.basicSalary ?? Math.round(gross * 0.5),
+    da: emp.da ?? 0,
+    pfSalary: emp.pfSalary ?? '',
+    esiSalary: emp.esiSalary ?? '',
+    pfRate: emp.pfRate ?? '',
+    esiRate: emp.esiRate ?? '',
+    allowances: [],
+    deductions: [{ name: 'Professional Tax', amount: gross ? 200 : 0 }],
+  };
+};
 
 const newForm = () => ({
   employee: '', month: new Date().getMonth() + 1, year: new Date().getFullYear(),
-  ...structureFor(0), da: 0, overtimePay: 0, remarks: '',
+  ...structureFor(), overtimePay: 0, bonus: 0, remarks: '',
 });
 
 // Attendance / leave / permission breakdown that drives Loss of Pay
@@ -94,28 +127,33 @@ const BreakdownGrid = ({ s }) => {
 
 // Salary calculation summary of a saved payroll
 const PayrollDetails = ({ p }) => {
-  const daAmount = (p.allowances || []).filter((a) => isDA(a.name)).reduce((n, a) => n + (Number(a.amount) || 0), 0);
+  const daAmount = p.da ?? sumRows((p.allowances || []).filter((a) => isDA(a.name)));
   const overtime = p.overtimePay || 0;
-  const monthlyGross = (p.grossSalary || 0) - overtime;
+  const bonus = p.bonus || 0;
+  const monthlyGross = p.monthlyGross ?? ((p.grossSalary || 0) - overtime - bonus);
   const payableGross = p.payableGross ?? monthlyGross - (p.lopDeduction || 0);
   const otherDeductions = (p.totalDeductions || 0) - (p.pf || 0) - (p.esi || 0) - (p.lopDeduction || 0);
-  const bonus = (p.contributions || []).find((c) => /^bonus/i.test(c.name))?.amount || 0;
+  const pct = (v) => (v != null ? `${v}%` : '-');
   const rows = [
-    ['Monthly Gross Salary', formatCurrency(monthlyGross)],
+    ['Gross Salary (monthly)', formatCurrency(monthlyGross)],
+    ['Basic Salary', formatCurrency(p.basicSalary)],
+    ['DA', formatCurrency(daAmount)],
+    ['Allowances', formatCurrency((p.totalAllowances || 0) - daAmount)],
     ['Total Days (payroll period)', p.daysInPeriod ?? '-'],
     ['Present Days', p.presentDays ?? 0],
     ['Paid Leave Days', p.paidLeaveDays ?? 0],
     ['Unpaid Leave / Absent Days', (p.unpaidLeaveDays || 0) + (p.absentDays || 0), 'error.main'],
-    ['LOP Days', p.lopDays ?? 0, 'error.main'],
     ['Payable Days', p.payableDays ?? '-'],
-    ['Attendance-Adjusted Gross', formatCurrency(payableGross)],
-    ['Basic + DA (monthly)', formatCurrency(p.basicDA)],
-    ['PF Wage (earned Basic + DA)', formatCurrency(p.earnedBasicDA ?? p.basicDA)],
-    ['PF Deduction', `-${formatCurrency(p.pf)}`, 'error.main'],
-    ['ESI Deduction', `-${formatCurrency(p.esi)}`, 'error.main'],
-    ['Bonus (employer, 8.33%)', formatCurrency(bonus)],
-    ['Other Allowances', formatCurrency((p.totalAllowances || 0) - daAmount)],
-    ...(overtime ? [['Overtime Pay', formatCurrency(overtime)]] : []),
+    [`Total LOP (${p.lopDays ?? 0} days)`, `-${formatCurrency(p.lopDeduction || 0)}`, 'error.main'],
+    ['Payable Gross Salary', formatCurrency(payableGross)],
+    ['PF Salary', `${formatCurrency(p.pfSalary ?? p.basicDA)} (earned ${formatCurrency(p.earnedBasicDA ?? p.basicDA)})`],
+    ['PF Percentage', pct(p.pfRate ?? 12)],
+    ['PF Amount', `-${formatCurrency(p.pf)}`, 'error.main'],
+    ['ESI Salary', p.esiSalary != null ? `${formatCurrency(p.esiSalary)} (earned ${formatCurrency(p.esiWage || 0)})` : formatCurrency(p.esiWage || 0)],
+    ['ESI Percentage', pct(p.esiRate ?? 0.75)],
+    ['ESI Amount', `-${formatCurrency(p.esi)}`, 'error.main'],
+    ['Bonus', `+${formatCurrency(bonus)}`],
+    ...(overtime ? [['Overtime Pay', `+${formatCurrency(overtime)}`]] : []),
     ['Other Deductions', `-${formatCurrency(Math.max(0, otherDeductions))}`, 'error.main'],
   ];
   return (
@@ -134,7 +172,7 @@ const PayrollDetails = ({ p }) => {
           <Typography fontWeight={700} color="success.main">{formatCurrency(p.netSalary)}</Typography>
         </Box>
         <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
-          Net = attendance-adjusted gross{overtime ? ' + overtime' : ''} − PF − ESI − other deductions
+          Net = Gross − LOP − PF − ESI − other deductions + bonus{overtime ? ' + overtime' : ''}
         </Typography>
       </CardContent>
     </Card>
@@ -206,16 +244,22 @@ const PayrollPage = () => {
         // Reopening a saved payroll: start from its salary structure (PF / ESI / LOP rows are recalculated)
         const ex = data.data.existing;
         if (ex && ex.status !== 'paid') {
-          const da = (ex.allowances || []).filter((a) => isDA(a.name)).reduce((n, a) => n + (Number(a.amount) || 0), 0);
-          const others = (ex.allowances || []).filter((a) => !isDA(a.name));
+          const da = ex.da ?? sumRows((ex.allowances || []).filter((a) => isDA(a.name)));
+          // The balance row is re-worked from the Gross, so only named allowances are loaded
+          const named = (ex.allowances || []).filter((a) => !isDA(a.name) && a.name !== BALANCE_NAME);
           setForm((f) => ({
             ...f,
+            monthlyGross: ex.monthlyGross ?? (ex.basicSalary + sumRows(ex.allowances || [])),
             basicSalary: ex.basicSalary,
             da,
-            allowances: others,
-            grossSalary: ex.basicSalary + da + others.reduce((n, a) => n + (Number(a.amount) || 0), 0),
+            allowances: named,
+            pfSalary: ex.pfSalary ?? '',
+            esiSalary: ex.esiSalary ?? '',
+            pfRate: ex.pfRate ?? '',
+            esiRate: ex.esiRate ?? '',
             deductions: (ex.deductions || []).filter((d) => !/^Loss of Pay/.test(d.name) && !ESI_ROW.test(d.name) && !PF_ROW.test(d.name)),
             overtimePay: ex.overtimePay || 0,
+            bonus: ex.bonus || 0,
             remarks: ex.remarks || '',
           }));
         }
@@ -233,37 +277,23 @@ const PayrollPage = () => {
 
   const selectEmployee = (id) => {
     const emp = employees.find((e) => e._id === id);
-    setForm((f) => ({ ...f, employee: id, ...structureFor(emp?.salary || 0), da: 0 }));
+    setForm((f) => ({ ...f, employee: id, ...structureFor(emp) }));
   };
 
-  // Manual DA goes to the server as an allowance named "DA" (counted in Basic + DA)
-  const allowances = Number(form.da) > 0 ? [{ name: 'DA', amount: Number(form.da) }, ...form.allowances] : form.allowances;
-
-  // Live calculation (same formula as the server)
-  const totalAllowances = allowances.reduce((n, a) => n + (Number(a.amount) || 0), 0);
-  // PF and ESI are calculated automatically, so manual PF / ESI rows are ignored (as on the server)
-  const otherDeductions = form.deductions.filter((d) => !ESI_ROW.test(d.name || '') && !PF_ROW.test(d.name || '')).reduce((n, d) => n + (Number(d.amount) || 0), 0);
-  const fixedGross = (Number(form.basicSalary) || 0) + totalAllowances;
+  // Live calculation (same formula as the server); ESI default rule comes from the joining date
   const s = preview?.summary;
-  const perDay = s ? Math.round((fixedGross / s.daysInPeriod) * 100) / 100 : 0;
-  const payableDays = s ? Math.max(0, s.daysInPeriod - s.lopDays) : 0;
-  const payRatio = s?.daysInPeriod ? payableDays / s.daysInPeriod : 1;
-  const payableGross = Math.round(fixedGross * payRatio); // monthly gross / period days × payable days
-  const lopDeduction = fixedGross - payableGross;
-  const overtime = Number(form.overtimePay) || 0;
-  const stat = statutoryFor({
-    basicSalary: form.basicSalary, allowances, fixedGross, salaryEarned: payableGross + overtime, payRatio,
-    esiRule: preview?.esiRule || 'old', // decided by the server from the joining date
-  });
-  const net = Math.max(0, payableGross + overtime - otherDeductions - stat.pf - stat.esi);
+  const rates = preview?.rates || DEFAULT_RATES;
+  const c = calcPayroll(form, s, preview?.esiRule || 'old', rates);
+  const overGross = c.balance < 0;
   const locked = preview?.existingStatus === 'paid';
 
   const handleProcess = async () => {
     if (!form.employee || form.basicSalary === '') return toast.error('Select an employee and enter basic salary');
+    if (!(Number(form.monthlyGross) > 0)) return toast.error('Enter the Gross Salary');
+    if (overGross) return toast.error('Basic + DA + allowances are more than the Gross Salary');
     setSaving(true);
     try {
-      const { da, ...rest } = form;
-      await payrollApi.process({ ...rest, allowances });
+      await payrollApi.process(form);
       toast.success('Payroll processed');
       setOpenProcess(false);
       setForm(newForm());
@@ -296,7 +326,10 @@ const PayrollPage = () => {
     { field: 'employee', headerName: 'Employee', minWidth: 160, renderCell: ({ value }) => value ? `${value.firstName} ${value.lastName}` : '-' },
     { field: 'month', headerName: 'Month', width: 90, renderCell: ({ value }) => MONTHS[value - 1] },
     { field: 'year', headerName: 'Year', width: 70 },
-    { field: 'grossSalary', headerName: 'Gross', width: 110, renderCell: ({ value }) => formatCurrency(value) },
+    {
+      field: 'monthlyGross', headerName: 'Gross', width: 110,
+      renderCell: ({ row }) => formatCurrency(row.monthlyGross ?? (row.grossSalary - (row.overtimePay || 0) - (row.bonus || 0))),
+    },
     {
       field: 'payableGross', headerName: 'Payable Gross', width: 130,
       renderCell: ({ row }) => formatCurrency(row.payableGross ?? (row.grossSalary - (row.overtimePay || 0) - (row.lopDeduction || 0))),
@@ -393,28 +426,49 @@ const PayrollPage = () => {
             </Grid>
 
             <Grid item xs={12} md={6}>
-              <TextField label="Gross Salary (monthly)" type="number" fullWidth size="small" sx={{ mb: 2 }} value={form.grossSalary}
-                helperText="From the employee's salary — changing it re-splits Basic and allowances"
-                onChange={(e) => setForm({ ...form, ...structureFor(parseFloat(e.target.value) || 0) })} />
-              <TextField label="Basic Salary *" type="number" fullWidth size="small" sx={{ mb: 2 }} value={form.basicSalary} onChange={(e) => setForm({ ...form, basicSalary: parseFloat(e.target.value) || 0 })} />
-              <TextField label="DA (Dearness Allowance)" type="number" fullWidth size="small" sx={{ mb: 2 }} value={form.da}
-                helperText="Manual entry — added to earnings and to Basic + DA for PF, ESI, Bonus, EL and Gratuity"
-                onChange={(e) => setForm({ ...form, da: parseFloat(e.target.value) || 0 })} />
-              <AmountRows title="Allowances" rows={form.allowances} onChange={(allowances) => setForm({ ...form, allowances })} />
-              <TextField label="Overtime Pay" type="number" fullWidth size="small" value={form.overtimePay} onChange={(e) => setForm({ ...form, overtimePay: parseFloat(e.target.value) || 0 })} />
+              {(() => {
+                const setNum = (key) => (e) => setForm({ ...form, [key]: e.target.value === '' ? '' : parseFloat(e.target.value) || 0 });
+                return (
+                  <>
+                    <TextField label="Gross Salary (monthly) *" type="number" fullWidth size="small" sx={{ mb: 2 }} value={form.monthlyGross}
+                      helperText="Fixed monthly salary from the employee's salary structure. Earnings always add up to this."
+                      onChange={setNum('monthlyGross')} />
+                    <Grid container spacing={1.5} sx={{ mb: 2 }}>
+                      <Grid item xs={6}><TextField label="Basic Salary *" type="number" fullWidth size="small" value={form.basicSalary} onChange={setNum('basicSalary')} /></Grid>
+                      <Grid item xs={6}><TextField label="DA" type="number" fullWidth size="small" value={form.da} onChange={setNum('da')} /></Grid>
+                      <Grid item xs={6}><TextField label="PF Salary" type="number" fullWidth size="small" value={form.pfSalary} onChange={setNum('pfSalary')} placeholder={String(c.basicDA)} helperText="Empty = Basic + DA" /></Grid>
+                      <Grid item xs={6}><TextField label="PF %" type="number" fullWidth size="small" value={form.pfRate} onChange={setNum('pfRate')} placeholder={String(rates.pf)} helperText={`Empty = ${rates.pf}%`} /></Grid>
+                      <Grid item xs={6}><TextField label="ESI Salary" type="number" fullWidth size="small" value={form.esiSalary} onChange={setNum('esiSalary')} helperText="No ESI above Rs. 21,000" /></Grid>
+                      <Grid item xs={6}><TextField label="ESI %" type="number" fullWidth size="small" value={form.esiRate} onChange={setNum('esiRate')} placeholder={String(rates.esi)} helperText={`Empty = ${rates.esi}%`} /></Grid>
+                    </Grid>
+                    <AmountRows title="Allowances (part of Gross)" rows={form.allowances} onChange={(allowances) => setForm({ ...form, allowances })} />
+                    <Typography variant="body2" color={overGross ? 'error.main' : 'text.secondary'} sx={{ mt: -1, mb: 2 }}>
+                      {overGross
+                        ? `Basic + DA + allowances are ${formatCurrency(-c.balance)} more than the Gross Salary`
+                        : `${BALANCE_NAME} (rest of Gross): ${formatCurrency(c.balance)}`}
+                    </Typography>
+                    <Typography variant="subtitle2" fontWeight={600} sx={{ mb: 1 }}>Extra earnings this month</Typography>
+                    <Grid container spacing={1.5}>
+                      <Grid item xs={6}><TextField label="Bonus" type="number" fullWidth size="small" value={form.bonus} onChange={setNum('bonus')} /></Grid>
+                      <Grid item xs={6}><TextField label="Overtime Pay" type="number" fullWidth size="small" value={form.overtimePay} onChange={setNum('overtimePay')} /></Grid>
+                    </Grid>
+                  </>
+                );
+              })()}
             </Grid>
             <Grid item xs={12} md={6}>
               <AmountRows title="Deductions" rows={form.deductions} onChange={(deductions) => setForm({ ...form, deductions })} />
               <Card variant="outlined" sx={{ bgcolor: 'action.hover' }}>
                 <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
                   {[
-                    ['Monthly Gross', formatCurrency(fixedGross)],
-                    [`Loss of Pay (${s?.lopDays ?? 0} days × ${formatCurrency(Math.round(perDay))})`, `-${formatCurrency(lopDeduction)}`, 'error.main'],
-                    [`Payable Gross (${payableDays} of ${s?.daysInPeriod ?? '-'} days)`, formatCurrency(payableGross)],
-                    ...(overtime ? [['Overtime Pay', `+${formatCurrency(overtime)}`]] : []),
-                    [`PF 12% (earned Basic + DA ${formatCurrency(stat.earnedBasicDA)})`, `-${formatCurrency(stat.pf)}`],
-                    [`ESI 0.75% (${stat.esiRule === 'new' ? 'earned Basic + DA' : 'salary earned'})`, `-${formatCurrency(stat.esi)}`],
-                    ['Other Deductions', `-${formatCurrency(otherDeductions)}`],
+                    ['Gross Salary', formatCurrency(c.gross)],
+                    [`Less: Loss of Pay (${s?.lopDays ?? 0} days × ${formatCurrency(Math.round(c.perDay))})`, `-${formatCurrency(c.lop)}`, 'error.main'],
+                    [`Payable Gross (${c.payableDays} of ${s?.daysInPeriod ?? '-'} days)`, formatCurrency(c.payableGross)],
+                    [`Less: PF ${c.pfRate}% on ${formatCurrency(c.pfWage)}`, `-${formatCurrency(c.pf)}`, 'error.main'],
+                    [`Less: ESI ${c.esiRate}% on ${formatCurrency(c.esiWage)}${c.esiSalary > ESI_WAGE_LIMIT ? ' (above limit)' : ''}`, `-${formatCurrency(c.esi)}`, 'error.main'],
+                    ['Less: Other Deductions', `-${formatCurrency(c.otherDeductions)}`, 'error.main'],
+                    ...(c.bonus ? [['Add: Bonus', `+${formatCurrency(c.bonus)}`, 'success.main']] : []),
+                    ...(c.overtime ? [['Add: Overtime Pay', `+${formatCurrency(c.overtime)}`, 'success.main']] : []),
                   ].map(([label, value, color]) => (
                     <Box key={label} sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
                       <Typography variant="body2" color="text.secondary">{label}</Typography>
@@ -423,25 +477,24 @@ const PayrollPage = () => {
                   ))}
                   <Divider sx={{ my: 1 }} />
                   <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <Typography fontWeight={700}>Net Salary</Typography>
-                    <Typography fontWeight={700} color="success.main">{formatCurrency(net)}</Typography>
+                    <Typography fontWeight={700}>Net Salary Payable</Typography>
+                    <Typography fontWeight={700} color="success.main">{formatCurrency(c.net)}</Typography>
                   </Box>
                   <Divider sx={{ my: 1 }} />
                   <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.5 }}>
-                    Employer contributions on Basic + DA {formatCurrency(stat.basicDA)} (not part of net)
+                    Employer contributions (not deducted from salary)
                   </Typography>
-                  {stat.contributions.map((c) => (
-                    <Box key={c.name} sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <Typography variant="body2" color="text.secondary">{c.name}</Typography>
-                      <Typography variant="body2">{formatCurrency(c.amount)}</Typography>
+                  {[...(c.employerEsi ? [{ name: `Employer ESI (${rates.esiEmployer}%)`, amount: c.employerEsi }] : []), ...c.contributions].map((x) => (
+                    <Box key={x.name} sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <Typography variant="body2" color="text.secondary">{x.name}</Typography>
+                      <Typography variant="body2">{formatCurrency(x.amount)}</Typography>
                     </Box>
                   ))}
-                  {s && (
+                  {s && form.esiSalary === '' && (
                     <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
-                      {stat.esiRule === 'new'
-                        ? `Joined on/after ${formatDate(preview.esiNewRuleFrom)}: ESI = 0 if Basic + DA > ₹21,000, else (Basic + DA) × 0.75%.`
-                        : `Joined before ${formatDate(preview.esiNewRuleFrom)}: ESI = 0 if gross > ₹21,000, else salary earned × 0.75%.`}
-                      {' '}DA = the DA box plus any allowance named "DA" or "Dearness Allowance".
+                      ESI Salary is empty, so the default is used: {preview.esiRule === 'new'
+                        ? `Basic + DA (joined on/after ${formatDate(preview.esiNewRuleFrom)})`
+                        : `Gross Salary (joined before ${formatDate(preview.esiNewRuleFrom)})`}.
                     </Typography>
                   )}
                 </CardContent>
@@ -454,7 +507,7 @@ const PayrollPage = () => {
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5, gap: 1 }}>
           <Button onClick={closeProcess} variant="outlined">Cancel</Button>
-          <Button onClick={handleProcess} variant="contained" disabled={saving || !form.employee || locked}>{saving ? 'Processing...' : 'Process'}</Button>
+          <Button onClick={handleProcess} variant="contained" disabled={saving || !form.employee || locked || overGross}>{saving ? 'Processing...' : 'Process'}</Button>
         </DialogActions>
       </Dialog>
 
@@ -503,6 +556,12 @@ const PayrollPage = () => {
                 <ListItem sx={{ px: 0 }}>
                   <ListItemText primary="Overtime Pay" />
                   <Typography>{formatCurrency(viewPayslip.overtimePay)}</Typography>
+                </ListItem>
+              )}
+              {viewPayslip.bonus > 0 && (
+                <ListItem sx={{ px: 0 }}>
+                  <ListItemText primary="Bonus" />
+                  <Typography>{formatCurrency(viewPayslip.bonus)}</Typography>
                 </ListItem>
               )}
             </List>

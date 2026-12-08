@@ -47,7 +47,14 @@ const employeeSchema = new mongoose.Schema(
       enum: ['full_time', 'part_time', 'contract', 'intern'],
       default: 'full_time',
     },
-    salary: { type: Number, min: 0 },
+    salary: { type: Number, min: 0 }, // monthly Gross Salary (fixed)
+    // Salary structure. Empty = payroll defaults (PF / ESI salary from Basic + DA, 12% / 0.75%)
+    basicSalary: { type: Number, min: 0 },
+    da: { type: Number, min: 0 },
+    pfSalary: { type: Number, min: 0 }, // PF = PF Salary × PF %
+    esiSalary: { type: Number, min: 0 }, // ESI = ESI Salary × ESI %
+    pfRate: { type: Number, min: 0, max: 100 },
+    esiRate: { type: Number, min: 0, max: 100 },
     bankName: { type: String },
     accountNumber: { type: String },
     ifscCode: { type: String },

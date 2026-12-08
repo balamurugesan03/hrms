@@ -34,6 +34,8 @@ const schema = yup.object({
   }),
 });
 
+const SALARY_FIELDS = ['salary', 'basicSalary', 'da', 'pfSalary', 'esiSalary', 'pfRate', 'esiRate'];
+
 // Which tab each required field lives on, to jump there when validation fails
 const FIELD_TAB = { firstName: 0, lastName: 0, email: 0, gender: 0, password: 0, joiningDate: 1, department: 1, designation: 1, shift: 1, reportingManagers: 1 };
 const ROLE_LABEL = { super_admin: 'Super Admin', hr_manager: 'HR', employee: 'Employee' };
@@ -101,6 +103,7 @@ const EmployeeForm = () => {
       bloodGroup: '', maritalStatus: '', joiningDate: '',
       department: '', designation: '', reportingManagers: [], lateApprovers: [], shift: '',
       employmentType: 'full_time', salary: '', isDriver: false, password: '',
+      basicSalary: '', da: '', pfSalary: '', esiSalary: '', pfRate: '', esiRate: '',
       address: { street: '', city: '', state: '', country: 'India', pincode: '' },
       bankName: '', accountNumber: '', ifscCode: '',
       panNumber: '', aadhaarNumber: '', status: 'active',
@@ -136,7 +139,9 @@ const EmployeeForm = () => {
         reportingManagers: (emp.reportingManagers || []).map(idOf),
         lateApprovers: (emp.lateApprovers || []).map(idOf),
         shift: emp.shift?._id || emp.shift || '',
-        employmentType: emp.employmentType || 'full_time', salary: emp.salary || '',
+        employmentType: emp.employmentType || 'full_time', salary: emp.salary ?? '',
+        basicSalary: emp.basicSalary ?? '', da: emp.da ?? '', pfSalary: emp.pfSalary ?? '',
+        esiSalary: emp.esiSalary ?? '', pfRate: emp.pfRate ?? '', esiRate: emp.esiRate ?? '',
         isDriver: Boolean(emp.isDriver), password: '',
         address: {
           street: emp.address?.street || '',
@@ -178,6 +183,8 @@ const EmployeeForm = () => {
       Object.entries(rest).forEach(([key, val]) => {
         if (Array.isArray(val)) fd.append(key, JSON.stringify(val));
         else if (val !== '' && val != null) fd.append(key, val);
+        // Salary structure fields are sent even when cleared, so emptying one goes back to the default
+        else if (isEdit && SALARY_FIELDS.includes(key)) fd.append(key, '');
       });
       fd.append('address', JSON.stringify(address || {}));
 
@@ -334,7 +341,6 @@ const EmployeeForm = () => {
                       </TextField>
                     )} />
                   </Grid>
-                  <Grid item xs={12} sm={6}><F control={control} name="salary" label="Salary (INR)" type="number" /></Grid>
                   <Grid item xs={12} sm={6}>
                     <Controller name="isDriver" control={control} render={({ field }) => (
                       <FormControlLabel
@@ -353,6 +359,43 @@ const EmployeeForm = () => {
                       </TextField>
                     )} />
                   </Grid>
+
+                  {/* Salary structure: Gross is the fixed monthly total; PF and ESI have their own salary bases */}
+                  <Grid item xs={12}>
+                    <Divider sx={{ my: 1 }} />
+                    <Typography variant="subtitle2" fontWeight={600}>Salary Structure (monthly)</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Gross is the fixed salary. Allowances fill the rest of the Gross automatically. Leave PF / ESI fields empty to use the defaults.
+                    </Typography>
+                  </Grid>
+                  <Grid item xs={12} sm={4}><F control={control} name="salary" label="Gross Salary (INR)" type="number" /></Grid>
+                  <Grid item xs={12} sm={4}><F control={control} name="basicSalary" label="Basic Salary" type="number" /></Grid>
+                  <Grid item xs={12} sm={4}><F control={control} name="da" label="DA" type="number" /></Grid>
+                  <Grid item xs={12} sm={3}><F control={control} name="pfSalary" label="PF Salary" type="number" helperText="Empty = Basic + DA" /></Grid>
+                  <Grid item xs={12} sm={3}><F control={control} name="pfRate" label="PF %" type="number" helperText="Empty = 12%" /></Grid>
+                  <Grid item xs={12} sm={3}><F control={control} name="esiSalary" label="ESI Salary" type="number" helperText="No ESI above Rs. 21,000" /></Grid>
+                  <Grid item xs={12} sm={3}><F control={control} name="esiRate" label="ESI %" type="number" helperText="Empty = 0.75%" /></Grid>
+                  {(() => {
+                    const n = (v) => Number(v) || 0;
+                    const gross = n(watch('salary'));
+                    const rest = gross - n(watch('basicSalary')) - n(watch('da'));
+                    const pfBase = watch('pfSalary') !== '' ? n(watch('pfSalary')) : n(watch('basicSalary')) + n(watch('da'));
+                    const pfRate = watch('pfRate') !== '' ? n(watch('pfRate')) : 12;
+                    const esiBase = n(watch('esiSalary'));
+                    const esiRate = watch('esiRate') !== '' ? n(watch('esiRate')) : 0.75;
+                    if (!gross) return null;
+                    return (
+                      <Grid item xs={12}>
+                        <Typography variant="body2" color={rest < 0 ? 'error.main' : 'text.secondary'}>
+                          {rest < 0
+                            ? `Basic + DA is Rs. ${-rest} more than the Gross Salary`
+                            : `Allowances (rest of Gross): Rs. ${rest} · PF: Rs. ${Math.round((pfBase * pfRate) / 100)}`
+                              + (watch('esiSalary') !== '' ? ` · ESI: Rs. ${esiBase > 21000 ? 0 : Math.round((esiBase * esiRate) / 100)}` : '')
+                              + ' (full month)'}
+                        </Typography>
+                      </Grid>
+                    );
+                  })()}
                 </Grid>
               </TabPanel>
 

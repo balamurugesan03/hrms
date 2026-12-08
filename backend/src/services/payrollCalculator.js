@@ -25,7 +25,7 @@ const round2 = (n) => Math.round(n * 100) / 100;
  * Weekly offs and holidays are paid. Days before joining / after exit are LOP.
  */
 const computeAttendanceSummary = async (employeeId, month, year) => {
-  const employee = await Employee.findById(employeeId).select('firstName lastName employeeId salary joiningDate exitDate').lean();
+  const employee = await Employee.findById(employeeId).select('firstName lastName employeeId salary basicSalary da pfSalary esiSalary pfRate esiRate joiningDate exitDate').lean();
   if (!employee) throw new ApiError('Employee not found', 404);
 
   const { start, end, days: daysInPeriod } = payrollPeriod(month, year);
@@ -121,82 +121,107 @@ const computeAttendanceSummary = async (employeeId, month, year) => {
 
 // ESI: employees who joined on/after this date use the new Basic + DA rule; earlier joiners keep the old gross rule
 const ESI_NEW_RULE_FROM = startOfDay(process.env.ESI_NEW_RULE_FROM || '2026-09-17');
-const ESI_WAGE_LIMIT = 21000;
-const ESI_RATE = 0.0075;
-const PF_RATE = 0.12;
+const ESI_WAGE_LIMIT = 21000; // no ESI when the monthly ESI salary is above this
+const DEFAULT_PF_RATE = Number(process.env.PF_RATE) || 12; // employee PF %
+const DEFAULT_ESI_RATE = Number(process.env.ESI_EMPLOYEE_RATE) || 0.75; // employee ESI %
+const ESI_EMPLOYER_RATE = Number(process.env.ESI_EMPLOYER_RATE) || 3.25; // employer ESI % (not deducted from salary)
 
 // An allowance named "DA" / "Dearness Allowance" counts as DA
 const isDA = (name = '') => /^\s*(da\b|dearness)/i.test(name);
+const BALANCE_NAME = 'Other Allowance';
 const ESI_ROW = /^ESI\b/i;
 const PF_ROW = /^(E?PF\b|provident)/i;
+const LOP_ROW = /^Loss of Pay/;
 const esiRuleFor = (joiningDate) => (joiningDate && startOfDay(joiningDate) >= ESI_NEW_RULE_FROM ? 'new' : 'old');
+const num = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? null : Number(v));
+const sum = (rows) => rows.reduce((n, r) => n + (Number(r.amount) || 0), 0);
 
 /**
- * Statutory amounts. Eligibility uses the full monthly wage; PF and ESI are charged on the
- * wage actually earned for the payable days (Basic + DA × payable days / days in period):
- *   PF       = earned (Basic + DA) × 12%
- *   ESI (joined on/after ESI_NEW_RULE_FROM) = IF(Basic + DA > 21000, 0, earned (Basic + DA) × 0.75%)
- *   ESI (joined before)                     = IF(Gross > 21000, 0, Salary earned × 0.75%)
- *   Bonus    = (Basic + DA) × 8.33%
- *   EL       = (Basic + DA) / 26 × 1.3
- *   Gratuity = (Basic + DA) / 26 × 15 / 12
- * Bonus / EL / Gratuity are employer contributions (not part of gross or net); PF and ESI are deducted from net.
+ * The monthly Gross is fixed. Basic + DA + named allowances can never add up to more than it;
+ * whatever is left becomes an "Other Allowance" row, so the earnings always total exactly the Gross.
+ * Returns the earnings rows (DA first, then named allowances, then the balance).
  */
-const computeStatutory = ({ basicSalary, allowances, fixedGross, salaryEarned, joiningDate, payRatio = 1 }) => {
-  const basicDA = Number(basicSalary) + allowances.filter((a) => isDA(a.name)).reduce((n, a) => n + (Number(a.amount) || 0), 0);
-  const earnedBasicDA = Math.round(basicDA * payRatio);
-  const esiRule = esiRuleFor(joiningDate);
-  const esi = esiRule === 'new'
-    ? (basicDA > ESI_WAGE_LIMIT ? 0 : earnedBasicDA * ESI_RATE)
-    : (fixedGross > ESI_WAGE_LIMIT ? 0 : salaryEarned * ESI_RATE);
-  return {
-    basicDA,
-    earnedBasicDA,
-    esiWage: esiRule === 'new' ? earnedBasicDA : Math.round(salaryEarned),
-    esiRule,
-    pf: Math.round(earnedBasicDA * PF_RATE),
-    esi: Math.round(esi),
-    contributions: [
-      { name: 'Bonus (8.33%)', amount: Math.round(basicDA * 0.0833) },
-      { name: 'EL', amount: Math.round((basicDA / 26) * 1.3) },
-      { name: 'Gratuity', amount: Math.round(((basicDA / 26) * 15) / 12) },
-    ],
-  };
+const balanceStructure = ({ monthlyGross, basicSalary, da = 0, allowances = [] }) => {
+  const gross = Number(monthlyGross) || 0;
+  const basic = Number(basicSalary) || 0;
+  const daAmt = Number(da) || 0;
+  const named = allowances
+    .filter((a) => a?.name && Number(a.amount) > 0 && !isDA(a.name) && a.name !== BALANCE_NAME)
+    .map((a) => ({ name: a.name, amount: Number(a.amount) }));
+  const used = basic + daAmt + sum(named);
+  if (used > gross) {
+    throw new ApiError(`Basic + DA + allowances (Rs. ${used}) is more than the Gross Salary (Rs. ${gross})`, 400);
+  }
+  const rows = [...(daAmt > 0 ? [{ name: 'DA', amount: daAmt }] : []), ...named];
+  if (gross - used > 0) rows.push({ name: BALANCE_NAME, amount: gross - used });
+  return rows;
 };
 
 /**
- * Final amounts:
- *   Monthly gross            = Basic + allowances (+ overtime), unchanged by attendance
- *   Payable (attendance-adjusted) gross = fixed gross / days in period × payable days  (= fixed gross − LOP)
- *   Net = payable gross + overtime − PF − ESI − other deductions
- * LOP is shown as a deduction line, so it is taken once only.
+ * Final amounts (monthly Gross = Basic + all allowances, fixed):
+ *   LOP            = Gross / days in period × LOP days
+ *   Payable Gross  = Gross − LOP
+ *   PF             = PF Salary × payable ratio × PF %          (PF Salary defaults to Basic + DA)
+ *   ESI            = ESI Salary × payable ratio × ESI %        (0 when ESI Salary > 21000)
+ *   Net            = Payable Gross + Overtime + Bonus − PF − ESI − other deductions
+ * Overtime and Bonus are extra earnings added once; LOP, PF and ESI are only ever subtracted.
  */
-const computeSalary = ({ basicSalary = 0, allowances = [], deductions = [], overtimePay = 0 }, summary, employee = {}) => {
-  const totalAllowances = allowances.reduce((n, a) => n + (Number(a.amount) || 0), 0);
-  const fixedGross = Number(basicSalary) + totalAllowances;
-  const perDaySalary = round2(fixedGross / summary.daysInPeriod);
+const computeSalary = (input, summary, employee = {}) => {
+  const {
+    basicSalary = 0, allowances = [], deductions = [], overtimePay = 0, bonus = 0,
+  } = input;
+  const totalAllowances = sum(allowances);
+  const monthlyGross = Number(basicSalary) + totalAllowances;
+  const da = sum(allowances.filter((a) => isDA(a.name)));
+  const basicDA = Number(basicSalary) + da;
+  const overtime = Number(overtimePay) || 0;
+  const bonusAmt = Number(bonus) || 0;
+
+  const perDaySalary = round2(monthlyGross / summary.daysInPeriod);
   const payableDays = Math.max(0, summary.daysInPeriod - summary.lopDays);
   const payRatio = summary.daysInPeriod ? payableDays / summary.daysInPeriod : 1;
-  const payableGross = Math.round(fixedGross * payRatio);
-  const lopDeduction = fixedGross - payableGross;
-  const grossSalary = fixedGross + Number(overtimePay || 0);
+  const payableGross = Math.round(monthlyGross * payRatio);
+  const lopDeduction = monthlyGross - payableGross;
 
-  const statutory = computeStatutory({
-    basicSalary, allowances, fixedGross, salaryEarned: payableGross + Number(overtimePay || 0), joiningDate: employee.joiningDate, payRatio,
-  });
+  // PF / ESI salaries: the entered values, else the earlier defaults (PF on Basic + DA; ESI by joining-date rule)
+  const esiRule = esiRuleFor(employee.joiningDate);
+  const pfSalary = num(input.pfSalary) ?? basicDA;
+  const esiSalary = num(input.esiSalary) ?? (esiRule === 'new' ? basicDA : monthlyGross);
+  const pfRate = num(input.pfRate) ?? DEFAULT_PF_RATE;
+  const esiRate = num(input.esiRate) ?? DEFAULT_ESI_RATE;
+
+  const pfWage = Math.round(pfSalary * payRatio);
+  const esiEligible = esiSalary > 0 && esiSalary <= ESI_WAGE_LIMIT;
+  const esiWage = esiEligible ? Math.round(esiSalary * payRatio) : 0;
+  const pf = Math.round((pfWage * pfRate) / 100);
+  const esi = Math.round((esiWage * esiRate) / 100);
 
   // LOP, PF and ESI are always recalculated, never taken from the form
-  const allDeductions = deductions.filter((d) => d.name && !/^Loss of Pay/.test(d.name) && !ESI_ROW.test(d.name) && !PF_ROW.test(d.name));
-  if (statutory.pf > 0) allDeductions.push({ name: 'PF (12%)', amount: statutory.pf });
-  if (statutory.esi > 0) allDeductions.push({ name: 'ESI (0.75%)', amount: statutory.esi });
+  const otherDeductions = deductions
+    .filter((d) => d?.name && Number(d.amount) > 0 && !LOP_ROW.test(d.name) && !ESI_ROW.test(d.name) && !PF_ROW.test(d.name))
+    .map((d) => ({ name: d.name, amount: Number(d.amount) }));
+  const totalOtherDeductions = sum(otherDeductions);
+  const allDeductions = [...otherDeductions];
+  if (pf > 0) allDeductions.push({ name: `PF (${pfRate}%)`, amount: pf });
+  if (esi > 0) allDeductions.push({ name: `ESI (${esiRate}%)`, amount: esi });
   if (lopDeduction > 0) allDeductions.push({ name: `Loss of Pay (${summary.lopDays} day${summary.lopDays === 1 ? '' : 's'})`, amount: lopDeduction });
+  const totalDeductions = sum(allDeductions);
 
-  const totalDeductions = allDeductions.reduce((n, d) => n + (Number(d.amount) || 0), 0);
+  // Total earnings (monthly Gross + overtime + bonus); net = earnings − all deductions (incl. LOP)
+  const grossSalary = monthlyGross + overtime + bonusAmt;
+  const netSalary = Math.max(0, payableGross + overtime + bonusAmt - pf - esi - totalOtherDeductions);
+
   return {
-    totalAllowances, deductions: allDeductions, totalDeductions, grossSalary, fixedGross, payableGross,
-    netSalary: Math.max(0, grossSalary - totalDeductions), perDaySalary, lopDeduction,
-    pf: statutory.pf, esi: statutory.esi, esiRule: statutory.esiRule, basicDA: statutory.basicDA,
-    earnedBasicDA: statutory.earnedBasicDA, esiWage: statutory.esiWage, contributions: statutory.contributions,
+    monthlyGross, totalAllowances, deductions: allDeductions, totalDeductions, totalOtherDeductions, grossSalary,
+    fixedGross: monthlyGross, payableGross, netSalary, perDaySalary, lopDeduction,
+    basicDA, da, pfSalary, esiSalary, pfRate, esiRate, pfWage, esiWage, pf, esi, esiRule, bonus: bonusAmt,
+    earnedBasicDA: pfWage,
+    contributions: [
+      ...(esiWage ? [{ name: `Employer ESI (${ESI_EMPLOYER_RATE}%)`, amount: Math.round((esiWage * ESI_EMPLOYER_RATE) / 100) }] : []),
+      { name: 'Statutory Bonus (8.33%)', amount: Math.round(basicDA * 0.0833) },
+      { name: 'EL', amount: Math.round((basicDA / 26) * 1.3) },
+      { name: 'Gratuity', amount: Math.round(((basicDA / 26) * 15) / 12) },
+    ],
   };
 };
 
@@ -206,6 +231,7 @@ const payrollFields = (summary, pay) => ({
   totalAllowances: pay.totalAllowances,
   totalDeductions: pay.totalDeductions,
   grossSalary: pay.grossSalary,
+  monthlyGross: pay.monthlyGross,
   payableGross: pay.payableGross,
   netSalary: pay.netSalary,
   perDaySalary: pay.perDaySalary,
@@ -214,6 +240,12 @@ const payrollFields = (summary, pay) => ({
   periodEnd: summary.periodEnd,
   daysInPeriod: summary.daysInPeriod,
   basicDA: pay.basicDA,
+  da: pay.da,
+  bonus: pay.bonus,
+  pfSalary: pay.pfSalary,
+  pfRate: pay.pfRate,
+  esiSalary: pay.esiSalary,
+  esiRate: pay.esiRate,
   earnedBasicDA: pay.earnedBasicDA,
   esiWage: pay.esiWage,
   pf: pay.pf,
@@ -247,10 +279,41 @@ const recalcPayroll = async (payroll) => {
     allowances: (payroll.allowances || []).map((a) => ({ name: a.name, amount: a.amount })),
     deductions: (payroll.deductions || []).map((d) => ({ name: d.name, amount: d.amount })),
     overtimePay: payroll.overtimePay,
+    bonus: payroll.bonus,
+    pfSalary: payroll.pfSalary,
+    esiSalary: payroll.esiSalary,
+    pfRate: payroll.pfRate,
+    esiRate: payroll.esiRate,
   }, summary, employee);
   Object.assign(payroll, payrollFields(summary, pay), { attendanceSyncedAt: new Date() });
   await payroll.save();
   return payroll;
+};
+
+// Salary structure fields kept on the employee and copied into each payroll
+const STRUCTURE_FIELDS = ['salary', 'basicSalary', 'da', 'pfSalary', 'esiSalary', 'pfRate', 'esiRate'];
+
+// After the employee's salary structure changes: apply it to their unpaid payrolls and recalculate.
+// Named allowances (HRA etc.) are kept; the balance row is re-worked so earnings still equal the Gross.
+const applyStructureToPayrolls = async (emp) => {
+  const Payroll = require('../models/Payroll');
+  const payrolls = await Payroll.find({ employee: emp._id, status: { $ne: 'paid' } });
+  for (const p of payrolls) { // eslint-disable-line no-restricted-syntax
+    try {
+      const gross = num(emp.salary) ?? p.monthlyGross ?? (p.basicSalary + sum(p.allowances || []));
+      const basic = num(emp.basicSalary) ?? p.basicSalary;
+      const da = num(emp.da) ?? sum((p.allowances || []).filter((a) => isDA(a.name)));
+      p.basicSalary = basic;
+      p.allowances = balanceStructure({ monthlyGross: gross, basicSalary: basic, da, allowances: p.allowances || [] });
+      p.pfSalary = num(emp.pfSalary) ?? undefined;
+      p.esiSalary = num(emp.esiSalary) ?? undefined;
+      p.pfRate = num(emp.pfRate) ?? undefined;
+      p.esiRate = num(emp.esiRate) ?? undefined;
+      await recalcPayroll(p); // eslint-disable-line no-await-in-loop
+    } catch (err) {
+      console.error(`Payroll ${p._id} not updated from the new salary structure:`, err.message);
+    }
+  }
 };
 
 // True when attendance, leave or permission in the payroll's period changed after it was last calculated
@@ -305,6 +368,6 @@ const syncPayrolls = async (employeeIds, dates) => {
 };
 
 module.exports = {
-  computeAttendanceSummary, computeSalary, payrollFields, recalcPayroll, refreshIfStale, syncPayrolls, payrollMonthFor,
-  esiRuleFor, ESI_NEW_RULE_FROM,
+  computeAttendanceSummary, computeSalary, balanceStructure, payrollFields, recalcPayroll, refreshIfStale, syncPayrolls,
+  payrollMonthFor, applyStructureToPayrolls, STRUCTURE_FIELDS, esiRuleFor, ESI_NEW_RULE_FROM, DEFAULT_PF_RATE, DEFAULT_ESI_RATE, ESI_EMPLOYER_RATE,
 };
