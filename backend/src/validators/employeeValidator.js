@@ -6,7 +6,7 @@ const employeeSchema = Joi.object({
   gender: Joi.string().valid('male', 'female', 'other').required(),
   dob: Joi.date().optional().allow(null, ''),
   mobile: Joi.string().pattern(/^[0-9]{10}$/).optional().allow(''),
-  email: Joi.string().email().required(),
+  email: Joi.string().email().optional().allow(''),
   address: Joi.object({
     street: Joi.string().optional().allow(''),
     city: Joi.string().optional().allow(''),

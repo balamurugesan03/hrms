@@ -32,14 +32,20 @@ const checkPassword = (password) => {
 };
 
 const createEmployee = async ({ password, ...data }, userId, photoPath) => {
-  if (!password) throw new ApiError('Login password is required', 400);
+  // Email is optional; without one the employee gets no login account
+  data.email = data.email ? String(data.email).trim().toLowerCase() : undefined;
+  if (!data.email) delete data.email;
+  if (data.email && !password) throw new ApiError('Login password is required', 400);
   if (!data.shift) throw new ApiError('Shift is required', 400);
   if (!data.reportingManagers?.length) throw new ApiError('Select at least one reporting manager', 400);
   checkPassword(password);
   data.reportingManagers = await checkApprovers(data.reportingManagers, 'Reporting managers');
   data.lateApprovers = await checkApprovers(data.lateApprovers || [], 'Late approvers');
-  const existing = await Employee.findOne({ email: data.email });
-  if (existing) throw new ApiError('Employee with this email already exists', 400);
+  if (data.email) {
+    const existing = await Employee.findOne({ email: data.email });
+    if (existing) throw new ApiError('Employee with this email already exists', 400);
+    if (await User.findOne({ email: data.email })) throw new ApiError('A login with this email already exists', 400);
+  }
 
   const employeeId = await generateEmployeeId();
   const employee = await Employee.create({
@@ -48,6 +54,8 @@ const createEmployee = async ({ password, ...data }, userId, photoPath) => {
     photo: photoPath || null,
     createdBy: userId,
   });
+
+  if (!data.email) return employee;
 
   const user = await User.create({
     name: `${data.firstName} ${data.lastName}`,
@@ -105,8 +113,9 @@ const updateEmployee = async (id, { password, ...data }, photoPath) => {
 
   // Optional login password reset by HR / Admin (save() so the hash hook runs)
   if (password) {
-    const user = employee.user ? await User.findById(employee.user) : await User.findOne({ email: employee.email });
-    if (!user) throw new ApiError('No login account is linked to this employee', 400);
+    const user = employee.user ? await User.findById(employee.user)
+      : employee.email ? await User.findOne({ email: employee.email }) : null;
+    if (!user) throw new ApiError('No login account is linked to this employee (add an email first)', 400);
     user.password = password;
     await user.save();
   }

@@ -25,7 +25,8 @@ const employeeSchema = new mongoose.Schema(
     dob: { type: Date },
     mobile: { type: String, trim: true },
     alternativeMobile: { type: String, trim: true },
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    // Optional: an employee without an email gets no login account
+    email: { type: String, lowercase: true, trim: true },
     address: addressSchema,
     bloodGroup: { type: String, enum: ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] },
     maritalStatus: { type: String, enum: ['single', 'married', 'divorced', 'widowed'] },
@@ -69,7 +70,8 @@ employeeSchema.pre('save', function (next) {
 });
 
 employeeSchema.index({ employeeId: 1 });
-employeeSchema.index({ email: 1 });
+// Unique only among employees that have an email (many may have none)
+employeeSchema.index({ email: 1 }, { name: 'email_unique_if_set', unique: true, partialFilterExpression: { email: { $type: 'string' } } });
 employeeSchema.index({ department: 1 });
 employeeSchema.index({ designation: 1 });
 employeeSchema.index({ status: 1 });

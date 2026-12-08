@@ -18,16 +18,17 @@ import { BLOOD_GROUPS, GENDER_OPTIONS, EMPLOYMENT_TYPES, getApiUrl } from '../..
 const schema = yup.object({
   firstName: yup.string().min(2).max(50).required('First name is required'),
   lastName: yup.string().min(2).max(50).required('Last name is required'),
-  email: yup.string().email('Invalid email').required('Email is required'),
+  // Optional: an employee without an email gets no login account
+  email: yup.string().email('Invalid email'),
   gender: yup.string().required('Gender is required'),
   joiningDate: yup.string().required('Joining date is required'),
   department: yup.string().required('Department is required'),
   designation: yup.string().required('Designation is required'),
   shift: yup.string().required('Shift is required'),
   reportingManagers: yup.array().min(1, 'Select at least one reporting manager'),
-  // Required when creating; optional on edit (blank keeps the current password)
-  password: yup.string().when('$isEdit', {
-    is: true,
+  // Required when creating with an email; optional on edit (blank keeps the current password)
+  password: yup.string().when(['$isEdit', 'email'], {
+    is: (isEdit, email) => isEdit || !email,
     then: (s) => s.test('len', 'Password must be at least 6 characters', (v) => !v || v.length >= 6),
     otherwise: (s) => s.required('Login password is required').min(6, 'Password must be at least 6 characters'),
   }),
@@ -126,7 +127,7 @@ const EmployeeForm = () => {
     employeeApi.getById(id).then(({ data }) => {
       const emp = data.data;
       reset({
-        firstName: emp.firstName, lastName: emp.lastName, email: emp.email,
+        firstName: emp.firstName, lastName: emp.lastName, email: emp.email || '',
         gender: emp.gender, dob: emp.dob ? emp.dob.split('T')[0] : '',
         mobile: emp.mobile || '', bloodGroup: emp.bloodGroup || '',
         maritalStatus: emp.maritalStatus || '',
@@ -246,13 +247,13 @@ const EmployeeForm = () => {
                 <Grid container spacing={2}>
                   <Grid item xs={12} sm={6}><F control={control} name="firstName" label="First Name *" /></Grid>
                   <Grid item xs={12} sm={6}><F control={control} name="lastName" label="Last Name *" /></Grid>
-                  <Grid item xs={12} sm={6}><F control={control} name="email" label="Email *" type="email" /></Grid>
+                  <Grid item xs={12} sm={6}><F control={control} name="email" label="Email" type="email" helperText="Optional. Without an email the employee cannot log in" /></Grid>
                   <Grid item xs={12} sm={6}><F control={control} name="mobile" label="Mobile" /></Grid>
                   <Grid item xs={12} sm={6}>
                     <F
                       control={control} name="password" type="password" autoComplete="new-password"
-                      label={isEdit ? 'New Login Password' : 'Login Password *'}
-                      helperText={isEdit ? 'Leave blank to keep the current password' : 'Minimum 6 characters'}
+                      label={isEdit ? 'New Login Password' : watch('email') ? 'Login Password *' : 'Login Password'}
+                      helperText={isEdit ? 'Leave blank to keep the current password' : watch('email') ? 'Minimum 6 characters' : 'Needed only when an email is given'}
                     />
                   </Grid>
                   <Grid item xs={12} sm={6}>
