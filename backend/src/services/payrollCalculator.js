@@ -6,8 +6,8 @@ const Employee = require('../models/Employee');
 const ApiError = require('../utils/ApiError');
 const { dayKey, payrollPeriod, startOfDay } = require('../utils/time');
 
-// Weekly off days (0 = Sunday … 6 = Saturday). Default Sat + Sun.
-const WEEKLY_OFF = (process.env.WEEKLY_OFF_DAYS || '0,6').split(',').map(Number);
+// Weekly off days (0 = Sunday … 6 = Saturday). Default Sunday only; Saturday is a working day.
+const WEEKLY_OFF = (process.env.WEEKLY_OFF_DAYS || '0').split(',').map(Number);
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
