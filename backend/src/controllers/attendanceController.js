@@ -2,10 +2,11 @@ const Attendance = require('../models/Attendance');
 const Employee = require('../models/Employee');
 const Shift = require('../models/Shift');
 const Permission = require('../models/Permission');
+const Holiday = require('../models/Holiday');
 const ApiResponse = require('../utils/ApiResponse');
 const ApiError = require('../utils/ApiError');
 const { paginate } = require('../utils/pagination');
-const { toMinutes, nowHHmm, startOfDay, monthRange, formatMinutes } = require('../utils/time');
+const { toMinutes, nowHHmm, startOfDay, monthRange, formatMinutes, dayKey } = require('../utils/time');
 const {
   initialApprovals, awaitingFilter, visibleToEmployee, recordDecision, notifyApprovers, notifyDecision, approvalPopulate,
 } = require('../utils/approval');
@@ -167,6 +168,139 @@ const bulkAttendance = async (req, res, next) => {
 
     await Attendance.bulkWrite(ops);
     ApiResponse.success(res, null, `Attendance marked for ${records.length} employees`);
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Bulk mark a date range (e.g. a whole month) for all active employees or a chosen few.
+// Sundays and company holidays are skipped by default; days before joining / after exit are
+// always skipped. Existing records (real punches, leave) are kept unless overwrite is set.
+const BULK_STATUSES = ['present', 'absent', 'half_day', 'on_leave', 'holiday'];
+const MAX_BULK_DAYS = 62;
+
+const bulkMarkRange = async (req, res, next) => {
+  try {
+    const {
+      from, to, employees: ids, attendanceStatus = 'present',
+      skipSundays = true, skipHolidays = true, overwrite = false, notes,
+    } = req.body;
+    if (!from || !to) throw new ApiError('From and To dates are required', 400);
+    if (!BULK_STATUSES.includes(attendanceStatus)) throw new ApiError('Invalid attendance status', 400);
+    const start = startOfDay(from);
+    const end = startOfDay(to);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) throw new ApiError('Invalid date', 400);
+    if (end < start) throw new ApiError('To date must be on or after From date', 400);
+    const dayCount = Math.round((end - start) / 86400000) + 1;
+    if (dayCount > MAX_BULK_DAYS) throw new ApiError(`Choose at most ${MAX_BULK_DAYS} days at a time`, 400);
+    const endExclusive = new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1);
+
+    const empFilter = Array.isArray(ids) && ids.length ? { _id: { $in: ids } } : { status: 'active' };
+    const [emps, holidays, existing] = await Promise.all([
+      Employee.find(empFilter).select('joiningDate exitDate shift').populate('shift', 'startTime endTime').lean(),
+      skipHolidays ? Holiday.find({ holidayDate: { $gte: start, $lt: endExclusive } }).select('holidayDate').lean() : [],
+      Attendance.find({
+        date: { $gte: new Date(start.getTime() - 86400000), $lt: endExclusive }, // UTC-midnight records sit a day early
+        ...(Array.isArray(ids) && ids.length ? { employee: { $in: ids } } : {}),
+      }).select('employee date').lean(),
+    ]);
+    if (!emps.length) throw new ApiError('No employees found', 404);
+
+    const holidayDays = new Set(holidays.map((h) => dayKey(h.holidayDate)));
+    const existingByKey = new Map(existing.map((a) => [`${a.employee}|${dayKey(a.date)}`, a._id]));
+    const fallbackShift = await effectiveShift(null);
+
+    const days = [];
+    for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+      if (skipSundays && d.getDay() === 0) continue;
+      if (holidayDays.has(dayKey(d))) continue;
+      days.push(new Date(d));
+    }
+
+    const ops = [];
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    emps.forEach((emp) => {
+      const joined = emp.joiningDate ? startOfDay(emp.joiningDate) : null;
+      const exited = emp.exitDate ? startOfDay(emp.exitDate) : null;
+      const shift = emp.shift || fallbackShift;
+      const worked = ['present', 'half_day'].includes(attendanceStatus);
+      const checkIn = worked && shift ? shift.startTime : undefined;
+      const checkOut = worked && shift && attendanceStatus === 'present' ? shift.endTime : undefined;
+      let workingHours = 0;
+      if (checkIn && checkOut) {
+        let mins = toMinutes(checkOut) - toMinutes(checkIn);
+        if (mins < 0) mins += 24 * 60; // overnight shift
+        workingHours = Math.round((mins / 60) * 100) / 100;
+      }
+      const fields = {
+        attendanceStatus, checkIn, checkOut, workingHours, markedBy: req.user._id,
+        ...(notes ? { notes } : {}),
+      };
+
+      days.forEach((day) => {
+        if ((joined && day < joined) || (exited && day > exited)) return;
+        const existingId = existingByKey.get(`${emp._id}|${dayKey(day)}`);
+        if (existingId) {
+          if (!overwrite) { skipped++; return; }
+          const unset = {};
+          if (!checkIn) unset.checkIn = '';
+          if (!checkOut) unset.checkOut = '';
+          const set = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
+          ops.push({ updateOne: { filter: { _id: existingId }, update: { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) } } });
+          updated++;
+        } else {
+          const doc = Object.fromEntries(Object.entries({ employee: emp._id, date: day, ...fields }).filter(([, v]) => v !== undefined));
+          ops.push({ insertOne: { document: doc } });
+          created++;
+        }
+      });
+    });
+
+    if (ops.length) await Attendance.bulkWrite(ops, { ordered: false });
+    ApiResponse.success(
+      res,
+      { employees: emps.length, days: days.length, created, updated, skipped },
+      `Marked ${created + updated} day(s) for ${emps.length} employee(s)${skipped ? `, ${skipped} already marked day(s) kept` : ''}`
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Edit one record (HR / Admin)
+const updateAttendance = async (req, res, next) => {
+  try {
+    const { checkIn, checkOut, attendanceStatus, notes } = req.body;
+    const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (checkIn && !HHMM.test(checkIn)) throw new ApiError('Check-in time must be in HH:mm format (e.g. 09:30)', 400);
+    if (checkOut && !HHMM.test(checkOut)) throw new ApiError('Check-out time must be in HH:mm format (e.g. 18:30)', 400);
+    if (attendanceStatus && !Attendance.schema.path('attendanceStatus').enumValues.includes(attendanceStatus)) {
+      throw new ApiError('Invalid attendance status', 400);
+    }
+    const att = await Attendance.findById(req.params.id);
+    if (!att) throw new ApiError('Attendance record not found', 404);
+
+    if (attendanceStatus) att.attendanceStatus = attendanceStatus;
+    att.checkIn = checkIn || undefined;
+    att.checkOut = checkOut || undefined;
+    att.notes = notes;
+    att.workingHours = checkIn && checkOut
+      ? Math.round(Math.max(0, (toMinutes(checkOut) - toMinutes(checkIn)) / 60) * 100) / 100 : 0;
+    att.markedBy = req.user._id;
+    await att.save();
+    ApiResponse.success(res, att, 'Attendance updated');
+  } catch (error) {
+    next(error);
+  }
+};
+
+const deleteAttendance = async (req, res, next) => {
+  try {
+    const att = await Attendance.findByIdAndDelete(req.params.id);
+    if (!att) throw new ApiError('Attendance record not found', 404);
+    ApiResponse.success(res, null, 'Attendance record deleted');
   } catch (error) {
     next(error);
   }
@@ -382,6 +516,7 @@ const decideLate = (decision) => async (req, res, next) => {
 
 module.exports = {
   markAttendance, getAttendance, getTodayAttendance, getMonthlyReport, bulkAttendance,
+  bulkMarkRange, updateAttendance, deleteAttendance,
   getMyToday, checkIn, checkOut,
   getLateArrivals, approveLate: decideLate('approved'), rejectLate: decideLate('rejected'),
 };

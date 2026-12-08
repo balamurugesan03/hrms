@@ -12,6 +12,9 @@ import EventNoteIcon from '@mui/icons-material/EventNote';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import CancelIcon from '@mui/icons-material/Cancel';
 import ScheduleIcon from '@mui/icons-material/Schedule';
+import EditIcon from '@mui/icons-material/Edit';
+import DeleteIcon from '@mui/icons-material/Delete';
+import DateRangeIcon from '@mui/icons-material/DateRange';
 import { attendanceApi, employeeApi } from '../../api/index';
 import DataTable from '../../components/common/DataTable';
 import PageHeader from '../../components/common/PageHeader';
@@ -23,6 +26,8 @@ import usePagination from '../../hooks/usePagination';
 import { formatDate, ATTENDANCE_STATUS_OPTIONS } from '../../utils/helpers';
 import { useAuth } from '../../contexts/AuthContext';
 import LateArrivalsTab from './LateArrivalsTab';
+import BulkAttendanceDialog from './BulkAttendanceDialog';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import toast from 'react-hot-toast';
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -38,12 +43,15 @@ const AttendancePage = () => {
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [year, setYear] = useState(new Date().getFullYear());
   const [openMark, setOpenMark] = useState(false);
+  const [editId, setEditId] = useState(null); // record being edited in the Mark dialog
+  const [openBulk, setOpenBulk] = useState(false);
+  const [deleteId, setDeleteId] = useState(null);
   const [markForm, setMarkForm] = useState({ employee: '', date: new Date().toLocaleDateString('en-CA'), checkIn: '', checkOut: '', attendanceStatus: 'present', notes: '' });
 
   const { page, limit, handlePageChange, handleLimitChange } = usePagination(20);
   const canMark = ['super_admin', 'hr_manager'].includes(user?.role);
   const [params, setParams] = useSearchParams();
-  const tab = ['today', 'late'].includes(params.get('tab')) ? params.get('tab') : (canMark ? 'today' : 'records');
+  const tab = ['today', 'records', 'late'].includes(params.get('tab')) ? params.get('tab') : (canMark ? 'today' : 'records');
   const setTab = (v) => setParams({ tab: v });
 
   const fetchData = useCallback(async () => {
@@ -79,13 +87,43 @@ const AttendancePage = () => {
     return () => clearInterval(t);
   }, [canMark, tab, fetchToday]);
 
+  const openNewMark = () => {
+    setEditId(null);
+    setMarkForm({ employee: '', date: new Date().toLocaleDateString('en-CA'), checkIn: '', checkOut: '', attendanceStatus: 'present', notes: '' });
+    setOpenMark(true);
+  };
+
+  const openEdit = (row) => {
+    setEditId(row._id);
+    setMarkForm({
+      employee: row.employee?._id || '', date: new Date(row.date).toLocaleDateString('en-CA'),
+      checkIn: row.checkIn || '', checkOut: row.checkOut || '', attendanceStatus: row.attendanceStatus || 'present', notes: row.notes || '',
+    });
+    setOpenMark(true);
+  };
+
   const handleMark = async () => {
     if (!markForm.employee) { toast.error('Please select an employee'); return; }
     if (!markForm.date) { toast.error('Please select a date'); return; }
     try {
-      await attendanceApi.mark(markForm);
-      toast.success('Attendance marked');
+      if (editId) {
+        const { checkIn, checkOut, attendanceStatus, notes } = markForm;
+        await attendanceApi.update(editId, { checkIn, checkOut, attendanceStatus, notes });
+        toast.success('Attendance updated');
+      } else {
+        await attendanceApi.mark(markForm);
+        toast.success('Attendance marked');
+      }
       setOpenMark(false);
+      fetchData();
+    } catch {}
+  };
+
+  const handleDelete = async () => {
+    try {
+      await attendanceApi.remove(deleteId);
+      toast.success('Attendance record deleted');
+      setDeleteId(null);
       fetchData();
     } catch {}
   };
@@ -119,6 +157,15 @@ const AttendancePage = () => {
         </Box>
       ) : (row.pickupLocation ? `From: ${row.pickupLocation}` : row.notes || '-'),
     },
+    ...(canMark ? [{
+      field: 'actions', headerName: 'Actions', width: 100,
+      renderCell: ({ row }) => (
+        <Box sx={{ display: 'flex' }}>
+          <Tooltip title="Edit"><IconButton size="small" onClick={() => openEdit(row)}><EditIcon fontSize="small" /></IconButton></Tooltip>
+          <Tooltip title="Delete"><IconButton size="small" color="error" onClick={() => setDeleteId(row._id)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
+        </Box>
+      ),
+    }] : []),
   ];
 
   const punchColumns = [
@@ -167,7 +214,12 @@ const AttendancePage = () => {
       <PageHeader
         title="Attendance"
         subtitle="Track employee attendance records"
-        action={canMark && <Button variant="contained" startIcon={<AddIcon />} onClick={() => setOpenMark(true)}>Mark Attendance</Button>}
+        action={canMark && (
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button variant="outlined" startIcon={<DateRangeIcon />} onClick={() => setOpenBulk(true)}>Bulk Mark (Month)</Button>
+            <Button variant="contained" startIcon={<AddIcon />} onClick={openNewMark}>Mark Attendance</Button>
+          </Box>
+        )}
       />
 
       {canMark && todayStats && (
@@ -222,16 +274,16 @@ const AttendancePage = () => {
       {tab === 'late' && <LateArrivalsTab month={month} year={year} employee={empFilter} />}
 
       <Dialog open={openMark} onClose={() => setOpenMark(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
-        <DialogTitle fontWeight={600}>Mark Attendance</DialogTitle>
+        <DialogTitle fontWeight={600}>{editId ? 'Edit Attendance' : 'Mark Attendance'}</DialogTitle>
         <DialogContent sx={{ pt: 2 }}>
           <Grid container spacing={2}>
             <Grid item xs={12}>
-              <TextField select label="Employee *" fullWidth size="small" value={markForm.employee} onChange={(e) => setMarkForm({ ...markForm, employee: e.target.value })}>
+              <TextField select label="Employee *" fullWidth size="small" disabled={!!editId} value={markForm.employee} onChange={(e) => setMarkForm({ ...markForm, employee: e.target.value })}>
                 <MenuItem value="">Select Employee</MenuItem>
                 {employees.map((e) => <MenuItem key={e._id} value={e._id}>{`${e.firstName} ${e.lastName} (${e.employeeId})`}</MenuItem>)}
               </TextField>
             </Grid>
-            <Grid item xs={12} sm={6}><TextField label="Date" type="date" fullWidth size="small" value={markForm.date} onChange={(e) => setMarkForm({ ...markForm, date: e.target.value })} InputLabelProps={{ shrink: true }} /></Grid>
+            <Grid item xs={12} sm={6}><TextField label="Date" type="date" fullWidth size="small" disabled={!!editId} value={markForm.date} onChange={(e) => setMarkForm({ ...markForm, date: e.target.value })} InputLabelProps={{ shrink: true }} /></Grid>
             <Grid item xs={12} sm={6}>
               <TextField select label="Status" fullWidth size="small" value={markForm.attendanceStatus} onChange={(e) => setMarkForm({ ...markForm, attendanceStatus: e.target.value })}>
                 {ATTENDANCE_STATUS_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
@@ -244,9 +296,17 @@ const AttendancePage = () => {
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5, gap: 1 }}>
           <Button onClick={() => setOpenMark(false)} variant="outlined">Cancel</Button>
-          <Button onClick={handleMark} variant="contained">Mark Attendance</Button>
+          <Button onClick={handleMark} variant="contained">{editId ? 'Save Changes' : 'Mark Attendance'}</Button>
         </DialogActions>
       </Dialog>
+
+      <BulkAttendanceDialog
+        open={openBulk}
+        onClose={() => setOpenBulk(false)}
+        employees={employees}
+        onDone={({ month: m, year: y }) => { setMonth(m); setYear(y); setTab('records'); fetchData(); }}
+      />
+      <ConfirmDialog open={!!deleteId} title="Delete Attendance" message="Delete this attendance record? The day will count as absent in payroll." onConfirm={handleDelete} onClose={() => setDeleteId(null)} />
     </Box>
   );
 };

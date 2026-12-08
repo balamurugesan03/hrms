@@ -16,5 +16,8 @@ router.put('/:id/late/reject', ctrl.rejectLate);
 router.get('/', ctrl.getAttendance);
 router.post('/', authorize('super_admin', 'hr_manager'), ctrl.markAttendance);
 router.post('/bulk', authorize('super_admin', 'hr_manager'), ctrl.bulkAttendance);
+router.post('/bulk-range', authorize('super_admin', 'hr_manager'), ctrl.bulkMarkRange);
+router.put('/:id', authorize('super_admin', 'hr_manager'), ctrl.updateAttendance);
+router.delete('/:id', authorize('super_admin', 'hr_manager'), ctrl.deleteAttendance);
 
 module.exports = router;
