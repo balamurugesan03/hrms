@@ -373,7 +373,7 @@ const EmployeeForm = () => {
                   <Grid item xs={12} sm={4}><F control={control} name="da" label="DA" type="number" /></Grid>
                   <Grid item xs={12} sm={3}><F control={control} name="pfSalary" label="PF Salary" type="number" helperText="Empty = Basic + DA" /></Grid>
                   <Grid item xs={12} sm={3}><F control={control} name="pfRate" label="PF %" type="number" helperText="Empty = 12%" /></Grid>
-                  <Grid item xs={12} sm={3}><F control={control} name="esiSalary" label="ESI Salary" type="number" helperText="No ESI above Rs. 21,000" /></Grid>
+                  <Grid item xs={12} sm={3}><F control={control} name="esiSalary" label="ESI Salary" type="number" helperText="ESI % of this amount" /></Grid>
                   <Grid item xs={12} sm={3}><F control={control} name="esiRate" label="ESI %" type="number" helperText="Empty = 0.75%" /></Grid>
                   {(() => {
                     const n = (v) => Number(v) || 0;
@@ -390,7 +390,7 @@ const EmployeeForm = () => {
                           {rest < 0
                             ? `Basic + DA is Rs. ${-rest} more than the Gross Salary`
                             : `Allowances (rest of Gross): Rs. ${rest} · PF: Rs. ${Math.round((pfBase * pfRate) / 100)}`
-                              + (watch('esiSalary') !== '' ? ` · ESI: Rs. ${esiBase > 21000 ? 0 : Math.round((esiBase * esiRate) / 100)}` : '')
+                              + (watch('esiSalary') !== '' ? ` · ESI: Rs. ${Math.round((esiBase * esiRate) / 100)}` : '')
                               + ' (full month)'}
                         </Typography>
                       </Grid>

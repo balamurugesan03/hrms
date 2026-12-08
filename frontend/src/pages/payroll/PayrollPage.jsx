@@ -25,13 +25,12 @@ const isDA = (name = '') => /^\s*(da\b|dearness)/i.test(name);
 const BALANCE_NAME = 'Other Allowance';
 const ESI_ROW = /^ESI\b/i;
 const PF_ROW = /^(E?PF\b|provident)/i;
-const ESI_WAGE_LIMIT = 21000;
 const num = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? null : Number(v));
 const sumRows = (rows) => rows.reduce((n, r) => n + (Number(r.amount) || 0), 0);
 
 /**
  * Gross is fixed. LOP = Gross / period days × LOP days; Payable Gross = Gross − LOP;
- * PF = PF Salary × payable ratio × PF %; ESI = ESI Salary × payable ratio × ESI % (0 above Rs. 21,000);
+ * PF = PF Salary × PF %; ESI = ESI Salary × ESI % (both on the amounts entered);
  * Net = Payable Gross + Overtime + Bonus − PF − ESI − other deductions.
  */
 const calcPayroll = (form, summary, esiRule, defaults) => {
@@ -51,8 +50,9 @@ const calcPayroll = (form, summary, esiRule, defaults) => {
   const esiSalary = num(form.esiSalary) ?? (esiRule === 'new' ? basicDA : gross);
   const pfRate = num(form.pfRate) ?? defaults.pf;
   const esiRate = num(form.esiRate) ?? defaults.esi;
-  const pfWage = Math.round(pfSalary * payRatio);
-  const esiWage = esiSalary > 0 && esiSalary <= ESI_WAGE_LIMIT ? Math.round(esiSalary * payRatio) : 0;
+  // PF / ESI on the PF Salary / ESI Salary exactly as entered (not reduced for LOP days)
+  const pfWage = Math.round(pfSalary);
+  const esiWage = Math.round(esiSalary);
   const pf = Math.round((pfWage * pfRate) / 100);
   const esi = Math.round((esiWage * esiRate) / 100);
   const otherDeductions = sumRows(form.deductions.filter((d) => d.name && !ESI_ROW.test(d.name) && !PF_ROW.test(d.name) && !/^Loss of Pay/.test(d.name)));
@@ -146,10 +146,10 @@ const PayrollDetails = ({ p }) => {
     ['Payable Days', p.payableDays ?? '-'],
     [`Total LOP (${p.lopDays ?? 0} days)`, `-${formatCurrency(p.lopDeduction || 0)}`, 'error.main'],
     ['Payable Gross Salary', formatCurrency(payableGross)],
-    ['PF Salary', `${formatCurrency(p.pfSalary ?? p.basicDA)} (earned ${formatCurrency(p.earnedBasicDA ?? p.basicDA)})`],
+    ['PF Salary', formatCurrency(p.earnedBasicDA ?? p.pfSalary ?? p.basicDA)],
     ['PF Percentage', pct(p.pfRate ?? 12)],
     ['PF Amount', `-${formatCurrency(p.pf)}`, 'error.main'],
-    ['ESI Salary', p.esiSalary != null ? `${formatCurrency(p.esiSalary)} (earned ${formatCurrency(p.esiWage || 0)})` : formatCurrency(p.esiWage || 0)],
+    ['ESI Salary', formatCurrency(p.esiWage ?? p.esiSalary ?? 0)],
     ['ESI Percentage', pct(p.esiRate ?? 0.75)],
     ['ESI Amount', `-${formatCurrency(p.esi)}`, 'error.main'],
     ['Bonus', `+${formatCurrency(bonus)}`],
@@ -438,7 +438,7 @@ const PayrollPage = () => {
                       <Grid item xs={6}><TextField label="DA" type="number" fullWidth size="small" value={form.da} onChange={setNum('da')} /></Grid>
                       <Grid item xs={6}><TextField label="PF Salary" type="number" fullWidth size="small" value={form.pfSalary} onChange={setNum('pfSalary')} placeholder={String(c.basicDA)} helperText="Empty = Basic + DA" /></Grid>
                       <Grid item xs={6}><TextField label="PF %" type="number" fullWidth size="small" value={form.pfRate} onChange={setNum('pfRate')} placeholder={String(rates.pf)} helperText={`Empty = ${rates.pf}%`} /></Grid>
-                      <Grid item xs={6}><TextField label="ESI Salary" type="number" fullWidth size="small" value={form.esiSalary} onChange={setNum('esiSalary')} helperText="No ESI above Rs. 21,000" /></Grid>
+                      <Grid item xs={6}><TextField label="ESI Salary" type="number" fullWidth size="small" value={form.esiSalary} onChange={setNum('esiSalary')} helperText="ESI % of this amount" /></Grid>
                       <Grid item xs={6}><TextField label="ESI %" type="number" fullWidth size="small" value={form.esiRate} onChange={setNum('esiRate')} placeholder={String(rates.esi)} helperText={`Empty = ${rates.esi}%`} /></Grid>
                     </Grid>
                     <AmountRows title="Allowances (part of Gross)" rows={form.allowances} onChange={(allowances) => setForm({ ...form, allowances })} />
@@ -465,7 +465,7 @@ const PayrollPage = () => {
                     [`Less: Loss of Pay (${s?.lopDays ?? 0} days × ${formatCurrency(Math.round(c.perDay))})`, `-${formatCurrency(c.lop)}`, 'error.main'],
                     [`Payable Gross (${c.payableDays} of ${s?.daysInPeriod ?? '-'} days)`, formatCurrency(c.payableGross)],
                     [`Less: PF ${c.pfRate}% on ${formatCurrency(c.pfWage)}`, `-${formatCurrency(c.pf)}`, 'error.main'],
-                    [`Less: ESI ${c.esiRate}% on ${formatCurrency(c.esiWage)}${c.esiSalary > ESI_WAGE_LIMIT ? ' (above limit)' : ''}`, `-${formatCurrency(c.esi)}`, 'error.main'],
+                    [`Less: ESI ${c.esiRate}% on ${formatCurrency(c.esiWage)}`, `-${formatCurrency(c.esi)}`, 'error.main'],
                     ['Less: Other Deductions', `-${formatCurrency(c.otherDeductions)}`, 'error.main'],
                     ...(c.bonus ? [['Add: Bonus', `+${formatCurrency(c.bonus)}`, 'success.main']] : []),
                     ...(c.overtime ? [['Add: Overtime Pay', `+${formatCurrency(c.overtime)}`, 'success.main']] : []),

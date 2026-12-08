@@ -121,7 +121,6 @@ const computeAttendanceSummary = async (employeeId, month, year) => {
 
 // ESI: employees who joined on/after this date use the new Basic + DA rule; earlier joiners keep the old gross rule
 const ESI_NEW_RULE_FROM = startOfDay(process.env.ESI_NEW_RULE_FROM || '2026-09-17');
-const ESI_WAGE_LIMIT = 21000; // no ESI when the monthly ESI salary is above this
 const DEFAULT_PF_RATE = Number(process.env.PF_RATE) || 12; // employee PF %
 const DEFAULT_ESI_RATE = Number(process.env.ESI_EMPLOYEE_RATE) || 0.75; // employee ESI %
 const ESI_EMPLOYER_RATE = Number(process.env.ESI_EMPLOYER_RATE) || 3.25; // employer ESI % (not deducted from salary)
@@ -161,8 +160,8 @@ const balanceStructure = ({ monthlyGross, basicSalary, da = 0, allowances = [] }
  * Final amounts (monthly Gross = Basic + all allowances, fixed):
  *   LOP            = Gross / days in period × LOP days
  *   Payable Gross  = Gross − LOP
- *   PF             = PF Salary × payable ratio × PF %          (PF Salary defaults to Basic + DA)
- *   ESI            = ESI Salary × payable ratio × ESI %        (0 when ESI Salary > 21000)
+ *   PF             = PF Salary × PF %     (PF Salary as entered; defaults to Basic + DA)
+ *   ESI            = ESI Salary × ESI %   (ESI Salary as entered)
  *   Net            = Payable Gross + Overtime + Bonus − PF − ESI − other deductions
  * Overtime and Bonus are extra earnings added once; LOP, PF and ESI are only ever subtracted.
  */
@@ -190,9 +189,9 @@ const computeSalary = (input, summary, employee = {}) => {
   const pfRate = num(input.pfRate) ?? DEFAULT_PF_RATE;
   const esiRate = num(input.esiRate) ?? DEFAULT_ESI_RATE;
 
-  const pfWage = Math.round(pfSalary * payRatio);
-  const esiEligible = esiSalary > 0 && esiSalary <= ESI_WAGE_LIMIT;
-  const esiWage = esiEligible ? Math.round(esiSalary * payRatio) : 0;
+  // PF / ESI are charged on the PF Salary / ESI Salary exactly as entered (not reduced for LOP days)
+  const pfWage = Math.round(pfSalary);
+  const esiWage = Math.round(esiSalary);
   const pf = Math.round((pfWage * pfRate) / 100);
   const esi = Math.round((esiWage * esiRate) / 100);
 
