@@ -48,4 +48,4 @@ const formatMinutes = (mins) => {
   return h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m`;
 };
 
-module.exports = { toMinutes, nowHHmm, dayKey, startOfDay, monthRange, payrollPeriod, formatMinutes };
+module.exports = { toMinutes, nowHHmm, dayKey, startOfDay, monthRange, payrollPeriod, formatMinutes, PAYROLL_CYCLE_START_DAY };

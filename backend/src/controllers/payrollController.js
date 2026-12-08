@@ -5,7 +5,9 @@ const ApiError = require('../utils/ApiError');
 const { paginate } = require('../utils/pagination');
 const { notifyEmployee } = require('../utils/notify');
 const { generatePayslip } = require('../utils/payslipPdf');
-const { computeAttendanceSummary, computeSalary, esiRuleFor, ESI_NEW_RULE_FROM } = require('../services/payrollCalculator');
+const {
+  computeAttendanceSummary, computeSalary, payrollFields, recalcPayroll, refreshIfStale, esiRuleFor, ESI_NEW_RULE_FROM,
+} = require('../services/payrollCalculator');
 const { dayKey } = require('../utils/time');
 const { getCompanyDetails } = require('./companyController');
 
@@ -24,8 +26,12 @@ const previewPayroll = async (req, res, next) => {
     const { employee, month, year } = req.query;
     if (!employee || !month || !year) throw new ApiError('employee, month and year are required', 400);
     const { employee: emp, summary, days } = await computeAttendanceSummary(employee, Number(month), Number(year));
-    const existing = await Payroll.findOne({ employee, month, year }).select('status').lean();
-    ApiResponse.success(res, { employee: emp, summary, days, existingStatus: existing?.status || null, esiRule: esiRuleFor(emp.joiningDate), esiNewRuleFrom: dayKey(ESI_NEW_RULE_FROM) });
+    // The saved structure lets the form reopen a processed payroll with the same figures
+    const existing = await Payroll.findOne({ employee, month, year }).select('status basicSalary allowances deductions overtimePay remarks').lean();
+    ApiResponse.success(res, {
+      employee: emp, summary, days, existingStatus: existing?.status || null, existing,
+      esiRule: esiRuleFor(emp.joiningDate), esiNewRuleFrom: dayKey(ESI_NEW_RULE_FROM),
+    });
   } catch (error) {
     next(error);
   }
@@ -40,9 +46,9 @@ const processPayroll = async (req, res, next) => {
       throw new ApiError('Employee, month, year and basic salary are required', 400);
     }
 
-    // A draft can be re-processed; processed/paid payroll is final
+    // Draft / processed payroll can be re-processed (e.g. after attendance corrections); paid payroll is final
     const existing = await Payroll.findOne({ employee, month, year });
-    if (existing && existing.status !== 'draft') throw new ApiError('Payroll already processed for this month', 400);
+    if (existing?.status === 'paid') throw new ApiError('Payroll for this month is already paid and cannot be changed', 400);
 
     const { employee: emp, summary } = await computeAttendanceSummary(employee, month, year);
     const cleanAllowances = allowances.filter((x) => x?.name && Number(x.amount) > 0).map((x) => ({ name: x.name, amount: Number(x.amount) }));
@@ -53,36 +59,9 @@ const processPayroll = async (req, res, next) => {
       employee, month, year,
       basicSalary: Number(basicSalary),
       allowances: cleanAllowances,
-      deductions: pay.deductions,
-      totalAllowances: pay.totalAllowances,
-      totalDeductions: pay.totalDeductions,
       overtimePay: Number(overtimePay) || 0,
-      grossSalary: pay.grossSalary,
-      netSalary: pay.netSalary,
-      perDaySalary: pay.perDaySalary,
-      lopDeduction: pay.lopDeduction,
-      periodStart: summary.periodStart,
-      periodEnd: summary.periodEnd,
-      daysInPeriod: summary.daysInPeriod,
-      basicDA: pay.basicDA,
-      pf: pay.pf,
-      esi: pay.esi,
-      esiRule: pay.esiRule,
-      contributions: pay.contributions,
-      workingDays: summary.workingDays,
-      presentDays: summary.presentDays,
-      absentDays: summary.absentDays,
-      leaveDays: summary.paidLeaveDays + summary.unpaidLeaveDays,
-      weeklyOffs: summary.weeklyOffs,
-      holidays: summary.holidays,
-      lateDays: summary.lateDays,
-      halfDays: summary.halfDays,
-      paidLeaveDays: summary.paidLeaveDays,
-      unpaidLeaveDays: summary.unpaidLeaveDays,
-      permissionMinutes: summary.permissionMinutes,
-      permissionHalfDays: summary.permissionHalfDays,
-      lopDays: summary.lopDays,
-      payableDays: summary.payableDays,
+      ...payrollFields(summary, pay),
+      attendanceSyncedAt: new Date(),
       status: 'processed',
       processedBy: req.user._id,
       processedAt: new Date(),
@@ -118,6 +97,10 @@ const getPayrolls = async (req, res, next) => {
       filter.employee = req.user.employee;
     }
 
+    // Bring unpaid payrolls up to date with any attendance / leave changes before listing
+    const toCheck = await Payroll.find(filter).sort({ year: -1, month: -1 }).skip((page - 1) * limit).limit(Number(limit));
+    for (const p of toCheck) await refreshIfStale(p); // eslint-disable-line no-await-in-loop
+
     const { docs, pagination } = await paginate(Payroll, filter, {
       page,
       limit,
@@ -133,6 +116,8 @@ const getPayrolls = async (req, res, next) => {
 
 const getPayrollById = async (req, res, next) => {
   try {
+    const current = await Payroll.findById(req.params.id);
+    if (current) await refreshIfStale(current);
     const payroll = await Payroll.findById(req.params.id)
       .populate('employee', 'firstName lastName employeeId email mobile department designation bankName accountNumber ifscCode')
       .populate('processedBy', 'name');
@@ -146,12 +131,16 @@ const getPayrollById = async (req, res, next) => {
 
 const markPaid = async (req, res, next) => {
   try {
+    const current = await Payroll.findById(req.params.id);
+    if (!current) throw new ApiError('Payroll not found', 404);
+    if (current.status === 'paid') throw new ApiError('Payroll is already paid', 400);
+    // Pay the latest figures: recalculate from attendance before locking
+    await recalcPayroll(current);
     const payroll = await Payroll.findByIdAndUpdate(
       req.params.id,
       { status: 'paid', paidAt: new Date(), paymentMode: req.body.paymentMode || 'bank_transfer' },
       { new: true }
     );
-    if (!payroll) throw new ApiError('Payroll not found', 404);
     notifyEmployee(payroll.employee, {
       title: `Salary credited for ${MONTHS[payroll.month - 1]} ${payroll.year}`,
       message: `Rs. ${payroll.netSalary.toLocaleString('en-IN')} has been paid`,

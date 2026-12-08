@@ -3,6 +3,7 @@ const Employee = require('../models/Employee');
 const Shift = require('../models/Shift');
 const Permission = require('../models/Permission');
 const Holiday = require('../models/Holiday');
+const { syncPayrolls } = require('../services/payrollCalculator');
 const ApiResponse = require('../utils/ApiResponse');
 const ApiError = require('../utils/ApiError');
 const { paginate } = require('../utils/pagination');
@@ -10,6 +11,15 @@ const { toMinutes, nowHHmm, startOfDay, monthRange, formatMinutes, dayKey } = re
 const {
   initialApprovals, awaitingFilter, visibleToEmployee, recordDecision, notifyApprovers, notifyDecision, approvalPopulate,
 } = require('../utils/approval');
+
+// Keep unpaid payrolls in step with attendance; a sync failure must not fail the attendance save
+const syncPayrollsSafe = async (employees, dates) => {
+  try {
+    await syncPayrolls(employees, dates);
+  } catch (err) {
+    console.error('Payroll sync after attendance change failed:', err.message);
+  }
+};
 
 const markAttendance = async (req, res, next) => {
   try {
@@ -38,6 +48,7 @@ const markAttendance = async (req, res, next) => {
       { upsert: true, new: true, runValidators: true }
     );
 
+    await syncPayrollsSafe([employee], [day]);
     ApiResponse.success(res, attendance, 'Attendance marked');
   } catch (error) {
     next(error);
@@ -167,6 +178,7 @@ const bulkAttendance = async (req, res, next) => {
     }));
 
     await Attendance.bulkWrite(ops);
+    await syncPayrollsSafe(records.map((r) => r.employee), [date]);
     ApiResponse.success(res, null, `Attendance marked for ${records.length} employees`);
   } catch (error) {
     next(error);
@@ -258,7 +270,10 @@ const bulkMarkRange = async (req, res, next) => {
       });
     });
 
-    if (ops.length) await Attendance.bulkWrite(ops, { ordered: false });
+    if (ops.length) {
+      await Attendance.bulkWrite(ops, { ordered: false });
+      await syncPayrollsSafe(emps.map((e) => e._id), days); // a range can cover more than one payroll period
+    }
     ApiResponse.success(
       res,
       { employees: emps.length, days: days.length, created, updated, skipped },
@@ -290,6 +305,7 @@ const updateAttendance = async (req, res, next) => {
       ? Math.round(Math.max(0, (toMinutes(checkOut) - toMinutes(checkIn)) / 60) * 100) / 100 : 0;
     att.markedBy = req.user._id;
     await att.save();
+    await syncPayrollsSafe([att.employee], [att.date]);
     ApiResponse.success(res, att, 'Attendance updated');
   } catch (error) {
     next(error);
@@ -300,6 +316,7 @@ const deleteAttendance = async (req, res, next) => {
   try {
     const att = await Attendance.findByIdAndDelete(req.params.id);
     if (!att) throw new ApiError('Attendance record not found', 404);
+    await syncPayrollsSafe([att.employee], [att.date]);
     ApiResponse.success(res, null, 'Attendance record deleted');
   } catch (error) {
     next(error);

@@ -21,7 +21,8 @@ const payrollSchema = new mongoose.Schema(
     totalAllowances: { type: Number, default: 0 },
     totalDeductions: { type: Number, default: 0 },
     overtimePay: { type: Number, default: 0 },
-    grossSalary: { type: Number, default: 0 },
+    grossSalary: { type: Number, default: 0 }, // monthly gross (basic + allowances + overtime), not reduced by attendance
+    payableGross: { type: Number }, // attendance-adjusted: fixed gross / days in period × payable days
     netSalary: { type: Number, default: 0 },
     workingDays: { type: Number },
     presentDays: { type: Number },
@@ -36,14 +37,18 @@ const payrollSchema = new mongoose.Schema(
     unpaidLeaveDays: { type: Number, default: 0 },
     permissionMinutes: { type: Number, default: 0 },
     permissionHalfDays: { type: Number, default: 0 },
+    notEmployedDays: { type: Number, default: 0 },
     lopDays: { type: Number, default: 0 },
     payableDays: { type: Number },
+    attendanceSyncedAt: { type: Date }, // last recalculation from attendance
     // Payroll period (default 26th of previous month → 25th)
     periodStart: { type: Date },
     periodEnd: { type: Date },
     daysInPeriod: { type: Number },
     // Statutory: PF and ESI are in deductions; Bonus / EL / Gratuity are employer contributions (not in net)
     basicDA: { type: Number, default: 0 },
+    earnedBasicDA: { type: Number }, // Basic + DA for the payable days: the PF wage
+    esiWage: { type: Number },
     pf: { type: Number, default: 0 },
     esi: { type: Number, default: 0 },
     esiRule: { type: String, enum: ['new', 'old'] },

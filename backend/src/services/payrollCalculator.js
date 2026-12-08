@@ -4,7 +4,7 @@ const Permission = require('../models/Permission');
 const Holiday = require('../models/Holiday');
 const Employee = require('../models/Employee');
 const ApiError = require('../utils/ApiError');
-const { dayKey, payrollPeriod, startOfDay } = require('../utils/time');
+const { dayKey, payrollPeriod, startOfDay, PAYROLL_CYCLE_START_DAY } = require('../utils/time');
 
 // Weekly off days (0 = Sunday … 6 = Saturday). Default Sunday only; Saturday is a working day.
 const WEEKLY_OFF = (process.env.WEEKLY_OFF_DAYS || '0').split(',').map(Number);
@@ -132,25 +132,29 @@ const PF_ROW = /^(E?PF\b|provident)/i;
 const esiRuleFor = (joiningDate) => (joiningDate && startOfDay(joiningDate) >= ESI_NEW_RULE_FROM ? 'new' : 'old');
 
 /**
- * Statutory amounts on the monthly Basic + DA:
- *   PF       = (Basic + DA) × 12%
+ * Statutory amounts. Eligibility uses the full monthly wage; PF and ESI are charged on the
+ * wage actually earned for the payable days (Basic + DA × payable days / days in period):
+ *   PF       = earned (Basic + DA) × 12%
+ *   ESI (joined on/after ESI_NEW_RULE_FROM) = IF(Basic + DA > 21000, 0, earned (Basic + DA) × 0.75%)
+ *   ESI (joined before)                     = IF(Gross > 21000, 0, Salary earned × 0.75%)
  *   Bonus    = (Basic + DA) × 8.33%
  *   EL       = (Basic + DA) / 26 × 1.3
  *   Gratuity = (Basic + DA) / 26 × 15 / 12
- *   ESI (joined on/after ESI_NEW_RULE_FROM) = IF(Basic + DA > 21000, 0, (Basic + DA) × 0.75%)
- *   ESI (joined before)                     = IF(Gross > 21000, 0, Salary earned × 0.75%)
  * Bonus / EL / Gratuity are employer contributions (not part of gross or net); PF and ESI are deducted from net.
  */
-const computeStatutory = ({ basicSalary, allowances, fixedGross, salaryEarned, joiningDate }) => {
+const computeStatutory = ({ basicSalary, allowances, fixedGross, salaryEarned, joiningDate, payRatio = 1 }) => {
   const basicDA = Number(basicSalary) + allowances.filter((a) => isDA(a.name)).reduce((n, a) => n + (Number(a.amount) || 0), 0);
+  const earnedBasicDA = Math.round(basicDA * payRatio);
   const esiRule = esiRuleFor(joiningDate);
   const esi = esiRule === 'new'
-    ? (basicDA > ESI_WAGE_LIMIT ? 0 : basicDA * ESI_RATE)
+    ? (basicDA > ESI_WAGE_LIMIT ? 0 : earnedBasicDA * ESI_RATE)
     : (fixedGross > ESI_WAGE_LIMIT ? 0 : salaryEarned * ESI_RATE);
   return {
     basicDA,
+    earnedBasicDA,
+    esiWage: esiRule === 'new' ? earnedBasicDA : Math.round(salaryEarned),
     esiRule,
-    pf: Math.round(basicDA * PF_RATE),
+    pf: Math.round(earnedBasicDA * PF_RATE),
     esi: Math.round(esi),
     contributions: [
       { name: 'Bonus (8.33%)', amount: Math.round(basicDA * 0.0833) },
@@ -160,16 +164,25 @@ const computeStatutory = ({ basicSalary, allowances, fixedGross, salaryEarned, j
   };
 };
 
-// Final amounts. LOP is charged on the fixed pay (basic + allowances) per day of the payroll period.
+/**
+ * Final amounts:
+ *   Monthly gross            = Basic + allowances (+ overtime), unchanged by attendance
+ *   Payable (attendance-adjusted) gross = fixed gross / days in period × payable days  (= fixed gross − LOP)
+ *   Net = payable gross + overtime − PF − ESI − other deductions
+ * LOP is shown as a deduction line, so it is taken once only.
+ */
 const computeSalary = ({ basicSalary = 0, allowances = [], deductions = [], overtimePay = 0 }, summary, employee = {}) => {
   const totalAllowances = allowances.reduce((n, a) => n + (Number(a.amount) || 0), 0);
   const fixedGross = Number(basicSalary) + totalAllowances;
   const perDaySalary = round2(fixedGross / summary.daysInPeriod);
-  const lopDeduction = Math.round(perDaySalary * summary.lopDays);
+  const payableDays = Math.max(0, summary.daysInPeriod - summary.lopDays);
+  const payRatio = summary.daysInPeriod ? payableDays / summary.daysInPeriod : 1;
+  const payableGross = Math.round(fixedGross * payRatio);
+  const lopDeduction = fixedGross - payableGross;
   const grossSalary = fixedGross + Number(overtimePay || 0);
 
   const statutory = computeStatutory({
-    basicSalary, allowances, fixedGross, salaryEarned: Math.max(0, grossSalary - lopDeduction), joiningDate: employee.joiningDate,
+    basicSalary, allowances, fixedGross, salaryEarned: payableGross + Number(overtimePay || 0), joiningDate: employee.joiningDate, payRatio,
   });
 
   // LOP, PF and ESI are always recalculated, never taken from the form
@@ -180,10 +193,118 @@ const computeSalary = ({ basicSalary = 0, allowances = [], deductions = [], over
 
   const totalDeductions = allDeductions.reduce((n, d) => n + (Number(d.amount) || 0), 0);
   return {
-    totalAllowances, deductions: allDeductions, totalDeductions, grossSalary,
+    totalAllowances, deductions: allDeductions, totalDeductions, grossSalary, fixedGross, payableGross,
     netSalary: Math.max(0, grossSalary - totalDeductions), perDaySalary, lopDeduction,
-    pf: statutory.pf, esi: statutory.esi, esiRule: statutory.esiRule, basicDA: statutory.basicDA, contributions: statutory.contributions,
+    pf: statutory.pf, esi: statutory.esi, esiRule: statutory.esiRule, basicDA: statutory.basicDA,
+    earnedBasicDA: statutory.earnedBasicDA, esiWage: statutory.esiWage, contributions: statutory.contributions,
   };
 };
 
-module.exports = { computeAttendanceSummary, computeSalary, esiRuleFor, ESI_NEW_RULE_FROM };
+// Every Payroll field that comes from attendance and the salary calculation
+const payrollFields = (summary, pay) => ({
+  deductions: pay.deductions,
+  totalAllowances: pay.totalAllowances,
+  totalDeductions: pay.totalDeductions,
+  grossSalary: pay.grossSalary,
+  payableGross: pay.payableGross,
+  netSalary: pay.netSalary,
+  perDaySalary: pay.perDaySalary,
+  lopDeduction: pay.lopDeduction,
+  periodStart: summary.periodStart,
+  periodEnd: summary.periodEnd,
+  daysInPeriod: summary.daysInPeriod,
+  basicDA: pay.basicDA,
+  earnedBasicDA: pay.earnedBasicDA,
+  esiWage: pay.esiWage,
+  pf: pay.pf,
+  esi: pay.esi,
+  esiRule: pay.esiRule,
+  contributions: pay.contributions,
+  workingDays: summary.workingDays,
+  presentDays: summary.presentDays,
+  absentDays: summary.absentDays,
+  leaveDays: summary.paidLeaveDays + summary.unpaidLeaveDays,
+  weeklyOffs: summary.weeklyOffs,
+  holidays: summary.holidays,
+  lateDays: summary.lateDays,
+  halfDays: summary.halfDays,
+  paidLeaveDays: summary.paidLeaveDays,
+  unpaidLeaveDays: summary.unpaidLeaveDays,
+  permissionMinutes: summary.permissionMinutes,
+  permissionHalfDays: summary.permissionHalfDays,
+  notEmployedDays: summary.notEmployedDays,
+  lopDays: summary.lopDays,
+  payableDays: summary.payableDays,
+});
+
+// Recalculate a saved payroll from the latest attendance, keeping its salary structure.
+// Paid payroll is final and never changes.
+const recalcPayroll = async (payroll) => {
+  if (!payroll || payroll.status === 'paid') return payroll;
+  const { employee, summary } = await computeAttendanceSummary(payroll.employee?._id || payroll.employee, payroll.month, payroll.year);
+  const pay = computeSalary({
+    basicSalary: payroll.basicSalary,
+    allowances: (payroll.allowances || []).map((a) => ({ name: a.name, amount: a.amount })),
+    deductions: (payroll.deductions || []).map((d) => ({ name: d.name, amount: d.amount })),
+    overtimePay: payroll.overtimePay,
+  }, summary, employee);
+  Object.assign(payroll, payrollFields(summary, pay), { attendanceSyncedAt: new Date() });
+  await payroll.save();
+  return payroll;
+};
+
+// True when attendance, leave or permission in the payroll's period changed after it was last calculated
+const isStale = async (payroll) => {
+  if (!payroll || payroll.status === 'paid') return false;
+  const since = payroll.attendanceSyncedAt || payroll.processedAt || payroll.updatedAt;
+  if (!since) return true;
+  const employee = payroll.employee?._id || payroll.employee;
+  const { start, end } = payrollPeriod(payroll.month, payroll.year);
+  const changed = { $gt: since };
+  const hits = await Promise.all([
+    Attendance.exists({ employee, date: { $gte: new Date(start.getTime() - 86400000), $lt: end }, updatedAt: changed }),
+    Leave.exists({ employee, fromDate: { $lt: end }, toDate: { $gte: start }, updatedAt: changed }),
+    Permission.exists({ employee, date: { $gte: start, $lt: end }, updatedAt: changed }),
+  ]);
+  return hits.some(Boolean);
+};
+
+// Recalculate only if something changed since the last calculation; returns the (possibly updated) payroll
+const refreshIfStale = async (payroll) => ((await isStale(payroll)) ? recalcPayroll(payroll) : payroll);
+
+// Payroll month (and year) whose period contains the given date
+const payrollMonthFor = (date) => {
+  const d = startOfDay(date);
+  let month = d.getMonth() + 1;
+  let year = d.getFullYear();
+  if (PAYROLL_CYCLE_START_DAY > 1 && d.getDate() >= PAYROLL_CYCLE_START_DAY) {
+    month += 1;
+    if (month > 12) { month = 1; year += 1; }
+  }
+  return { month, year };
+};
+
+// After attendance changes: recalculate the unpaid payrolls of these employees whose periods cover the dates
+const syncPayrolls = async (employeeIds, dates) => {
+  const Payroll = require('../models/Payroll');
+  const months = new Map();
+  dates.filter(Boolean).forEach((d) => {
+    const m = payrollMonthFor(d);
+    months.set(`${m.year}-${m.month}`, m);
+  });
+  if (!months.size) return 0;
+  const filter = {
+    status: { $ne: 'paid' },
+    $or: [...months.values()].map(({ month, year }) => ({ month, year })),
+  };
+  const ids = (employeeIds || []).filter(Boolean);
+  if (ids.length) filter.employee = { $in: ids };
+  const payrolls = await Payroll.find(filter);
+  for (const p of payrolls) await recalcPayroll(p); // eslint-disable-line no-await-in-loop
+  return payrolls.length;
+};
+
+module.exports = {
+  computeAttendanceSummary, computeSalary, payrollFields, recalcPayroll, refreshIfStale, syncPayrolls, payrollMonthFor,
+  esiRuleFor, ESI_NEW_RULE_FROM,
+};
