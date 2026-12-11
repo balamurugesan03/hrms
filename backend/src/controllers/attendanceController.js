@@ -263,6 +263,100 @@ const getAbsentDays = async (req, res, next) => {
   }
 };
 
+// One employee's calendar month, day by day, for the attendance calendar view.
+// Each day carries its attendance record (if any) and what the day is when there is no record:
+// weekly off, holiday, approved leave, absent (past working day, no punch), upcoming or not employed.
+const getCalendar = async (req, res, next) => {
+  try {
+    const month = Number(req.query.month);
+    const year = Number(req.query.year);
+    const employeeId = req.user.role === 'employee' ? req.user.employee : req.query.employee;
+    if (!employeeId) throw new ApiError('Please select an employee', 400);
+    if (!month || month < 1 || month > 12 || !year) throw new ApiError('Valid month and year are required', 400);
+
+    const { start, end } = monthRange(month, year);
+    const employee = await Employee.findById(employeeId)
+      .select('firstName lastName employeeId photo joiningDate exitDate department designation')
+      .populate('department', 'departmentName').populate('designation', 'designationName').lean();
+    if (!employee) throw new ApiError('Employee not found', 404);
+
+    const [attendance, leaves, holidays] = await Promise.all([
+      // UTC-midnight records sit a day early
+      Attendance.find({ employee: employeeId, date: { $gte: new Date(start.getTime() - 86400000), $lt: end } }).lean(),
+      Leave.find({ employee: employeeId, status: 'approved', fromDate: { $lt: end }, toDate: { $gte: start } })
+        .select('fromDate toDate halfDay halfDayType leaveType').populate('leaveType', 'leaveTypeName leaveCode').lean(),
+      Holiday.find({ holidayDate: { $gte: start, $lt: end } }).select('holidayDate holidayName').lean(),
+    ]);
+
+    const attByDay = new Map(attendance.map((a) => [dayKey(a.date), a]));
+    const holidayByDay = new Map(holidays.map((h) => [dayKey(h.holidayDate), h.holidayName]));
+    const leaveByDay = new Map();
+    leaves.forEach((l) => {
+      for (let d = startOfDay(l.fromDate); d <= l.toDate; d.setDate(d.getDate() + 1)) leaveByDay.set(dayKey(d), l);
+    });
+
+    const today = startOfDay(new Date());
+    const joined = employee.joiningDate ? startOfDay(employee.joiningDate) : null;
+    const exited = employee.exitDate ? startOfDay(employee.exitDate) : null;
+    const summary = {
+      present: 0, absent: 0, halfDay: 0, late: 0, onLeave: 0, holiday: 0, weeklyOff: 0, workingHours: 0,
+    };
+
+    const days = [];
+    for (let d = new Date(start); d < end; d.setDate(d.getDate() + 1)) {
+      const key = dayKey(d);
+      const att = attByDay.get(key);
+      const leave = leaveByDay.get(key);
+      const holidayName = holidayByDay.get(key);
+      const weeklyOff = WEEKLY_OFF.includes(d.getDay());
+      const outside = (joined && d < joined) || (exited && d > exited);
+
+      // Status shown on the calendar: the record wins; otherwise what the day is
+      let status;
+      if (att) status = att.attendanceStatus;
+      else if (outside) status = 'not_employed';
+      else if (holidayName) status = 'holiday';
+      else if (weeklyOff) status = 'weekend';
+      else if (leave) status = leave.halfDay ? 'half_day' : 'on_leave';
+      else if (d < today) status = 'absent';
+      else status = 'upcoming';
+
+      if (status === 'present') summary.present++;
+      else if (status === 'late') summary.late++;
+      else if (status === 'half_day') summary.halfDay++;
+      else if (status === 'on_leave') summary.onLeave++;
+      else if (status === 'absent') summary.absent++;
+      else if (status === 'holiday') summary.holiday++;
+      else if (status === 'weekend') summary.weeklyOff++;
+      summary.workingHours += att?.workingHours || 0;
+
+      days.push({
+        date: key,
+        day: DAY_NAMES[d.getDay()],
+        status,
+        derived: !att, // no attendance record: status comes from calendar / leave / no punch
+        holidayName,
+        weeklyOff,
+        leave: leave ? {
+          halfDay: leave.halfDay, halfDayType: leave.halfDayType,
+          type: leave.leaveType?.leaveTypeName,
+        } : undefined,
+        record: att ? {
+          _id: att._id, attendanceStatus: att.attendanceStatus, checkIn: att.checkIn, checkOut: att.checkOut,
+          workingHours: att.workingHours, notes: att.notes, late: att.late, pickupLocation: att.pickupLocation,
+        } : undefined,
+      });
+    }
+    summary.workingHours = Math.round(summary.workingHours * 100) / 100;
+    // Present-equivalent days: late counts as present, half day as 0.5
+    summary.presentDays = summary.present + summary.late + summary.halfDay * 0.5;
+
+    ApiResponse.success(res, { employee, month, year, summary, days });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const bulkAttendance = async (req, res, next) => {
   try {
     const { date, records } = req.body; // records: [{employee, attendanceStatus, checkIn, checkOut}]
@@ -629,7 +723,7 @@ const decideLate = (decision) => async (req, res, next) => {
 };
 
 module.exports = {
-  markAttendance, getAttendance, getTodayAttendance, getMonthlyReport, getAbsentDays, bulkAttendance,
+  markAttendance, getAttendance, getTodayAttendance, getMonthlyReport, getAbsentDays, getCalendar, bulkAttendance,
   bulkMarkRange, updateAttendance, deleteAttendance,
   getMyToday, checkIn, checkOut,
   getLateArrivals, approveLate: decideLate('approved'), rejectLate: decideLate('rejected'),

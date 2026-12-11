@@ -11,6 +11,7 @@ router.post('/check-out', ctrl.checkOut);
 router.get('/today', ctrl.getTodayAttendance);
 router.get('/monthly-report', ctrl.getMonthlyReport);
 router.get('/absent-days', ctrl.getAbsentDays);
+router.get('/calendar', ctrl.getCalendar);
 router.get('/late', ctrl.getLateArrivals);
 router.put('/:id/late/approve', ctrl.approveLate); // approver check happens in recordDecision
 router.put('/:id/late/reject', ctrl.rejectLate);

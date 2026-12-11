@@ -28,6 +28,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import LateArrivalsTab from './LateArrivalsTab';
 import AbsentDaysTab from './AbsentDaysTab';
 import BulkAttendanceDialog from './BulkAttendanceDialog';
+import EmployeeAttendanceCalendar from './EmployeeAttendanceCalendar';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import toast from 'react-hot-toast';
 
@@ -47,6 +48,7 @@ const AttendancePage = () => {
   const [editId, setEditId] = useState(null); // record being edited in the Mark dialog
   const [openBulk, setOpenBulk] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
+  const [calendarEmp, setCalendarEmp] = useState(null); // employee whose attendance calendar is open
   const [markForm, setMarkForm] = useState({ employee: '', date: new Date().toLocaleDateString('en-CA'), checkIn: '', checkOut: '', attendanceStatus: 'present', notes: '' });
 
   const { page, limit, handlePageChange, handleLimitChange } = usePagination(20);
@@ -138,7 +140,8 @@ const AttendancePage = () => {
             {row.employee?.firstName?.[0]}{row.employee?.lastName?.[0]}
           </Avatar>
           <Box>
-            <Typography variant="body2" fontWeight={500}>{`${row.employee?.firstName} ${row.employee?.lastName}`}</Typography>
+            <Typography variant="body2" fontWeight={500} onClick={() => row.employee?._id && setCalendarEmp(row.employee._id)}
+              sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>{`${row.employee?.firstName} ${row.employee?.lastName}`}</Typography>
             <Typography variant="caption" color="text.secondary">{row.employee?.employeeId}</Typography>
           </Box>
         </Box>
@@ -178,7 +181,8 @@ const AttendancePage = () => {
             {row.employee?.isDriver ? <LocalShippingIcon sx={{ fontSize: 16 }} /> : `${row.employee?.firstName?.[0] || ''}${row.employee?.lastName?.[0] || ''}`}
           </Avatar>
           <Box>
-            <Typography variant="body2" fontWeight={500}>{`${row.employee?.firstName} ${row.employee?.lastName}`}</Typography>
+            <Typography variant="body2" fontWeight={500} onClick={() => row.employee?._id && setCalendarEmp(row.employee._id)}
+              sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>{`${row.employee?.firstName} ${row.employee?.lastName}`}</Typography>
             <Typography variant="caption" color="text.secondary">{row.employee?.employeeId} · {row.employee?.department?.departmentName || '-'}</Typography>
           </Box>
         </Box>
@@ -308,6 +312,15 @@ const AttendancePage = () => {
         onClose={() => setOpenBulk(false)}
         employees={employees}
         onDone={({ month: m, year: y }) => { setMonth(m); setYear(y); setTab('records'); fetchData(); }}
+      />
+      <EmployeeAttendanceCalendar
+        open={!!calendarEmp}
+        onClose={() => setCalendarEmp(null)}
+        employeeId={calendarEmp}
+        initialMonth={month}
+        initialYear={year}
+        canEdit={canMark}
+        onChanged={() => { fetchData(); if (canMark) fetchToday(); }}
       />
       <ConfirmDialog open={!!deleteId} title="Delete Attendance" message="Delete this attendance record? The day will count as absent in payroll." onConfirm={handleDelete} onClose={() => setDeleteId(null)} />
     </Box>
