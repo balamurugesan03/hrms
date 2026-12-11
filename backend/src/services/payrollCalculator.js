@@ -161,7 +161,7 @@ const balanceStructure = ({ monthlyGross, basicSalary, da = 0, allowances = [] }
  *   LOP            = Gross / days in period × LOP days
  *   Payable Gross  = Gross − LOP
  *   PF             = PF Salary × PF %     (PF Salary as entered; defaults to Basic + DA)
- *   ESI            = Payable Gross × ESI % (ESI Salary = Payable Gross, default 0.75%)
+ *   ESI            = ESI Salary × ESI %  (ESI Salary as entered; defaults to Payable Gross, default 0.75%)
  *   Net            = Payable Gross + Overtime + Bonus − PF − ESI − other deductions
  * Overtime and Bonus are extra earnings added once; LOP, PF and ESI are only ever subtracted.
  */
@@ -182,14 +182,14 @@ const computeSalary = (input, summary, employee = {}) => {
   const payableGross = Math.round(monthlyGross * payRatio);
   const lopDeduction = monthlyGross - payableGross;
 
-  // PF Salary: the entered value, else Basic + DA. ESI Salary is always the Payable Gross (Gross − LOP).
+  // PF Salary: the entered value, else Basic + DA. ESI Salary: the entered value, else the Payable Gross (Gross − LOP).
   const esiRule = esiRuleFor(employee.joiningDate);
   const pfSalary = num(input.pfSalary) ?? basicDA;
-  const esiSalary = payableGross;
+  const esiSalary = num(input.esiSalary) ?? payableGross;
   const pfRate = num(input.pfRate) ?? DEFAULT_PF_RATE;
   const esiRate = num(input.esiRate) ?? DEFAULT_ESI_RATE;
 
-  // PF is charged on the PF Salary as entered; ESI on the Payable Gross
+  // PF is charged on the PF Salary, ESI on the ESI Salary
   const pfWage = Math.round(pfSalary);
   const esiWage = Math.round(esiSalary);
   const pf = Math.round((pfWage * pfRate) / 100);

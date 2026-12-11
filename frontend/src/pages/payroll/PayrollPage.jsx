@@ -30,7 +30,7 @@ const sumRows = (rows) => rows.reduce((n, r) => n + (Number(r.amount) || 0), 0);
 
 /**
  * Gross is fixed. LOP = Gross / period days × LOP days; Payable Gross = Gross − LOP;
- * PF = PF Salary × PF %; ESI = Payable Gross × ESI % (ESI Salary = Payable Gross);
+ * PF = PF Salary × PF %; ESI = ESI Salary × ESI % (ESI Salary empty = Payable Gross);
  * Net = Payable Gross + Overtime + Bonus − PF − ESI − other deductions.
  */
 const calcPayroll = (form, summary, esiRule, defaults) => {
@@ -47,10 +47,10 @@ const calcPayroll = (form, summary, esiRule, defaults) => {
   const payableGross = Math.round(gross * payRatio);
   const lop = gross - payableGross;
   const pfSalary = num(form.pfSalary) ?? basicDA;
-  const esiSalary = payableGross; // ESI Salary is always the Payable Gross
+  const esiSalary = num(form.esiSalary) ?? payableGross; // empty = Payable Gross
   const pfRate = num(form.pfRate) ?? defaults.pf;
   const esiRate = num(form.esiRate) ?? defaults.esi;
-  // PF on the PF Salary as entered; ESI on the Payable Gross
+  // PF on the PF Salary, ESI on the ESI Salary
   const pfWage = Math.round(pfSalary);
   const esiWage = Math.round(esiSalary);
   const pf = Math.round((pfWage * pfRate) / 100);
@@ -438,7 +438,7 @@ const PayrollPage = () => {
                       <Grid item xs={6}><TextField label="DA" type="number" fullWidth size="small" value={form.da} onChange={setNum('da')} /></Grid>
                       <Grid item xs={6}><TextField label="PF Salary" type="number" fullWidth size="small" value={form.pfSalary} onChange={setNum('pfSalary')} placeholder={String(c.basicDA)} helperText="Empty = Basic + DA" /></Grid>
                       <Grid item xs={6}><TextField label="PF %" type="number" fullWidth size="small" value={form.pfRate} onChange={setNum('pfRate')} placeholder={String(rates.pf)} helperText={`Empty = ${rates.pf}%`} /></Grid>
-                      <Grid item xs={6}><TextField label="ESI Salary (Payable Gross)" type="number" fullWidth size="small" value={c.payableGross} InputProps={{ readOnly: true }} helperText="= Payable Gross; ESI % of this amount" /></Grid>
+                      <Grid item xs={6}><TextField label="ESI Salary" type="number" fullWidth size="small" value={form.esiSalary} onChange={setNum('esiSalary')} placeholder={String(c.payableGross)} helperText="Empty = Payable Gross" /></Grid>
                       <Grid item xs={6}><TextField label="ESI %" type="number" fullWidth size="small" value={form.esiRate} onChange={setNum('esiRate')} placeholder={String(rates.esi)} helperText={`Empty = ${rates.esi}%`} /></Grid>
                     </Grid>
                     <AmountRows title="Allowances (part of Gross)" rows={form.allowances} onChange={(allowances) => setForm({ ...form, allowances })} />
