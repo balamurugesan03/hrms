@@ -368,5 +368,5 @@ const syncPayrolls = async (employeeIds, dates) => {
 
 module.exports = {
   computeAttendanceSummary, computeSalary, balanceStructure, payrollFields, recalcPayroll, refreshIfStale, syncPayrolls,
-  payrollMonthFor, applyStructureToPayrolls, STRUCTURE_FIELDS, esiRuleFor, ESI_NEW_RULE_FROM, DEFAULT_PF_RATE, DEFAULT_ESI_RATE, ESI_EMPLOYER_RATE,
+  payrollMonthFor, applyStructureToPayrolls, STRUCTURE_FIELDS, WEEKLY_OFF, esiRuleFor, ESI_NEW_RULE_FROM, DEFAULT_PF_RATE, DEFAULT_ESI_RATE, ESI_EMPLOYER_RATE,
 };

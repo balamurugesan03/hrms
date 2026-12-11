@@ -43,6 +43,7 @@ export const attendanceApi = {
   getAll: (params) => api.get('/attendance', { params }),
   getToday: () => api.get('/attendance/today'),
   getMonthly: (params) => api.get('/attendance/monthly-report', { params }),
+  getAbsentDays: (params) => api.get('/attendance/absent-days', { params }),
   bulk: (data) => api.post('/attendance/bulk', data),
   bulkRange: (data) => api.post('/attendance/bulk-range', data),
   update: (id, data) => api.put(`/attendance/${id}`, data),

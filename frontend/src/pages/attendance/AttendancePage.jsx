@@ -26,6 +26,7 @@ import usePagination from '../../hooks/usePagination';
 import { formatDate, ATTENDANCE_STATUS_OPTIONS } from '../../utils/helpers';
 import { useAuth } from '../../contexts/AuthContext';
 import LateArrivalsTab from './LateArrivalsTab';
+import AbsentDaysTab from './AbsentDaysTab';
 import BulkAttendanceDialog from './BulkAttendanceDialog';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import toast from 'react-hot-toast';
@@ -51,7 +52,7 @@ const AttendancePage = () => {
   const { page, limit, handlePageChange, handleLimitChange } = usePagination(20);
   const canMark = ['super_admin', 'hr_manager'].includes(user?.role);
   const [params, setParams] = useSearchParams();
-  const tab = ['today', 'records', 'late'].includes(params.get('tab')) ? params.get('tab') : (canMark ? 'today' : 'records');
+  const tab = ['today', 'records', 'late', 'absent'].includes(params.get('tab')) ? params.get('tab') : (canMark ? 'today' : 'records');
   const setTab = (v) => setParams({ tab: v });
 
   const fetchData = useCallback(async () => {
@@ -236,6 +237,7 @@ const AttendancePage = () => {
         {canMark && <Tab value="today" label="Today's Punch Log" />}
         <Tab value="records" label="Attendance Records" />
         <Tab value="late" label="Late Arrivals" />
+        <Tab value="absent" label="Absent Days" />
       </Tabs>
 
       {tab === 'today' && canMark && (
@@ -272,6 +274,7 @@ const AttendancePage = () => {
         <DataTable columns={columns} rows={records} loading={loading} total={total} page={page} limit={limit} onPageChange={handlePageChange} onLimitChange={handleLimitChange} />
       )}
       {tab === 'late' && <LateArrivalsTab month={month} year={year} employee={empFilter} />}
+      {tab === 'absent' && <AbsentDaysTab month={month} year={year} employee={empFilter} />}
 
       <Dialog open={openMark} onClose={() => setOpenMark(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
         <DialogTitle fontWeight={600}>{editId ? 'Edit Attendance' : 'Mark Attendance'}</DialogTitle>

@@ -3,7 +3,8 @@ const Employee = require('../models/Employee');
 const Shift = require('../models/Shift');
 const Permission = require('../models/Permission');
 const Holiday = require('../models/Holiday');
-const { syncPayrolls } = require('../services/payrollCalculator');
+const Leave = require('../models/Leave');
+const { syncPayrolls, WEEKLY_OFF } = require('../services/payrollCalculator');
 const ApiResponse = require('../utils/ApiResponse');
 const ApiError = require('../utils/ApiError');
 const { paginate } = require('../utils/pagination');
@@ -161,6 +162,102 @@ const getMonthlyReport = async (req, res, next) => {
     };
 
     ApiResponse.success(res, { summary, records });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Absent days of one employee in a calendar month (or a from/to range), with date and weekday.
+// Same rules as payroll: weekly offs, holidays, approved full-day leave and days outside
+// employment are skipped; a past working day marked absent or with no record counts as absent.
+// Half-day attendance is listed too, counted as 0.5.
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MAX_ABSENT_RANGE_DAYS = 366;
+
+const getAbsentDays = async (req, res, next) => {
+  try {
+    const { month, year, from, to } = req.query;
+    const employeeId = req.user.role === 'employee' ? req.user.employee : req.query.employee;
+    if (!employeeId) throw new ApiError('Please select an employee', 400);
+
+    let start;
+    let end; // exclusive
+    if (from && to) {
+      start = startOfDay(from);
+      const last = startOfDay(to);
+      end = new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1);
+    } else if (month && year) {
+      ({ start, end } = monthRange(Number(month), Number(year)));
+    } else {
+      throw new ApiError('Give month and year, or from and to dates', 400);
+    }
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) throw new ApiError('Invalid date range', 400);
+    if ((end - start) / 86400000 > MAX_ABSENT_RANGE_DAYS) throw new ApiError(`Choose at most ${MAX_ABSENT_RANGE_DAYS} days`, 400);
+
+    const employee = await Employee.findById(employeeId).select('firstName lastName employeeId joiningDate exitDate').lean();
+    if (!employee) throw new ApiError('Employee not found', 404);
+
+    const [attendance, leaves, holidays] = await Promise.all([
+      // UTC-midnight records sit a day early
+      Attendance.find({ employee: employeeId, date: { $gte: new Date(start.getTime() - 86400000), $lt: end } }).lean(),
+      Leave.find({ employee: employeeId, status: 'approved', fromDate: { $lt: end }, toDate: { $gte: start } }).select('fromDate toDate halfDay').lean(),
+      Holiday.find({ holidayDate: { $gte: start, $lt: end } }).select('holidayDate').lean(),
+    ]);
+
+    const attByDay = new Map(attendance.map((a) => [dayKey(a.date), a]));
+    const holidayDays = new Set(holidays.map((h) => dayKey(h.holidayDate)));
+    const leaveByDay = new Map();
+    leaves.forEach((l) => {
+      for (let d = startOfDay(l.fromDate); d <= l.toDate; d.setDate(d.getDate() + 1)) leaveByDay.set(dayKey(d), l);
+    });
+
+    const today = startOfDay(new Date());
+    const joined = employee.joiningDate ? startOfDay(employee.joiningDate) : null;
+    const exited = employee.exitDate ? startOfDay(employee.exitDate) : null;
+
+    const days = [];
+    let fullDays = 0;
+    let halfDays = 0;
+    for (let d = new Date(start); d < end && d < today; d.setDate(d.getDate() + 1)) {
+      const key = dayKey(d);
+      if ((joined && d < joined) || (exited && d > exited)) continue;
+      if (holidayDays.has(key) || WEEKLY_OFF.includes(d.getDay())) continue;
+      const leave = leaveByDay.get(key);
+      if (leave && !leave.halfDay) continue;
+      const att = attByDay.get(key);
+      const status = att?.attendanceStatus;
+      if (['present', 'late', 'on_leave', 'holiday', 'weekend'].includes(status)) continue;
+
+      let type;
+      if (leave?.halfDay) {
+        if (att?.checkIn) continue; // worked the other half
+        type = 'half_day'; // half leave, other half not worked
+      } else if (status === 'half_day') {
+        type = 'half_day';
+      } else {
+        type = status === 'absent' ? 'marked_absent' : 'no_punch';
+      }
+      if (type === 'half_day') halfDays++; else fullDays++;
+      days.push({
+        _id: key,
+        date: key,
+        day: DAY_NAMES[d.getDay()],
+        type,
+        count: type === 'half_day' ? 0.5 : 1,
+        checkIn: att?.checkIn,
+        checkOut: att?.checkOut,
+        notes: att?.notes,
+        recordId: att?._id,
+      });
+    }
+
+    ApiResponse.success(res, {
+      employee,
+      from: dayKey(start),
+      to: dayKey(new Date(end.getFullYear(), end.getMonth(), end.getDate() - 1)),
+      summary: { fullDays, halfDays, totalAbsent: fullDays + halfDays * 0.5 },
+      days,
+    });
   } catch (error) {
     next(error);
   }
@@ -532,7 +629,7 @@ const decideLate = (decision) => async (req, res, next) => {
 };
 
 module.exports = {
-  markAttendance, getAttendance, getTodayAttendance, getMonthlyReport, bulkAttendance,
+  markAttendance, getAttendance, getTodayAttendance, getMonthlyReport, getAbsentDays, bulkAttendance,
   bulkMarkRange, updateAttendance, deleteAttendance,
   getMyToday, checkIn, checkOut,
   getLateArrivals, approveLate: decideLate('approved'), rejectLate: decideLate('rejected'),
