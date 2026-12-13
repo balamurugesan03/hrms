@@ -224,3 +224,15 @@ export const projectApi = {
   addUpdate: (taskId, data) => api.post(`/projects/tasks/${taskId}/updates`, data),
   review: (taskId, data) => api.put(`/projects/tasks/${taskId}/review`, data),
 };
+
+// Employee exit: asset clearance, pending dues and full & final settlement
+export const exitApi = {
+  getAll: (params) => api.get('/exits', { params }),
+  getById: (id) => api.get(`/exits/${id}`),
+  create: (data) => api.post('/exits', data),
+  update: (id, data) => api.put(`/exits/${id}`, data),
+  exitNow: (id) => api.put(`/exits/${id}/exit-now`),
+  clearAsset: (id, assetId, data) => api.put(`/exits/${id}/assets/${assetId}`, data),
+  settle: (id, data) => api.put(`/exits/${id}/settle`, data),
+  cancel: (id, data) => api.put(`/exits/${id}/cancel`, data),
+};

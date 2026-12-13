@@ -10,6 +10,7 @@ import VisibilityIcon from '@mui/icons-material/Visibility';
 import FileDownloadIcon from '@mui/icons-material/FileDownload';
 import FileUploadIcon from '@mui/icons-material/FileUpload';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
+import ExitToAppIcon from '@mui/icons-material/ExitToApp';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { employeeApi, departmentApi } from '../../api/index';
@@ -112,11 +113,12 @@ const EmployeeList = () => {
     { field: 'salary', headerName: 'Salary', width: 120, renderCell: ({ value }) => formatCurrency(value) },
     { field: 'status', headerName: 'Status', width: 100, renderCell: ({ value }) => <StatusChip status={value} /> },
     {
-      field: 'actions', headerName: 'Actions', width: 120, align: 'center',
+      field: 'actions', headerName: 'Actions', width: 150, align: 'center',
       renderCell: ({ row }) => (
         <Box>
           <Tooltip title="View"><IconButton size="small" onClick={() => navigate(`/employees/${row._id}`)} color="info"><VisibilityIcon fontSize="small" /></IconButton></Tooltip>
           {canEdit && <Tooltip title="Edit"><IconButton size="small" onClick={() => navigate(`/employees/${row._id}/edit`)} color="primary"><EditIcon fontSize="small" /></IconButton></Tooltip>}
+          {canEdit && row.status !== 'exited' && <Tooltip title="Start exit"><IconButton size="small" onClick={() => navigate(`/exits?employee=${row._id}`)} color="warning"><ExitToAppIcon fontSize="small" /></IconButton></Tooltip>}
           {user?.role === 'super_admin' && <Tooltip title="Delete"><IconButton size="small" onClick={() => setDeleteId(row._id)} color="error"><DeleteIcon fontSize="small" /></IconButton></Tooltip>}
         </Box>
       ),
@@ -157,11 +159,13 @@ const EmployeeList = () => {
           <MenuItem value="">All Departments</MenuItem>
           {departments.map((d) => <MenuItem key={d._id} value={d._id}>{d.departmentName}</MenuItem>)}
         </TextField>
-        <TextField select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} size="small" sx={{ width: 140 }} label="Status">
-          <MenuItem value="">All Status</MenuItem>
+        <TextField select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} size="small" sx={{ width: 170 }} label="Status">
+          <MenuItem value="">Current (excl. Exited)</MenuItem>
           <MenuItem value="active">Active</MenuItem>
           <MenuItem value="inactive">Inactive</MenuItem>
           <MenuItem value="terminated">Terminated</MenuItem>
+          <MenuItem value="exited">Exited</MenuItem>
+          <MenuItem value="all">All (incl. Exited)</MenuItem>
         </TextField>
       </Box>
 

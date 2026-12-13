@@ -26,6 +26,8 @@ export const getStatusColor = (status) => {
     not_required: 'default', not_punched: 'default', permission: 'info',
     planning: 'info', in_progress: 'primary', completed: 'success', todo: 'default',
     blocked: 'error', review: 'secondary', done: 'success',
+    exited: 'error', notice_period: 'warning', settled: 'success', not_processed: 'error',
+    returned: 'success', recovered: 'info', terminated: 'error',
   };
   return map[status] || 'default';
 };

@@ -38,6 +38,8 @@ import AnnouncementsPage from './pages/announcements/AnnouncementsPage';
 import ProfilePage from './pages/profile/ProfilePage';
 import ProjectsPage from './pages/projects/ProjectsPage';
 import ProjectDetail from './pages/projects/ProjectDetail';
+import ExitPage from './pages/exit/ExitPage';
+import ExitDetail from './pages/exit/ExitDetail';
 
 const Loader = () => (
   <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
@@ -96,6 +98,8 @@ const App = () => {
                 <Route path="payroll" element={<PayrollPage />} />
                 <Route path="expenses" element={<ExpensePage />} />
                 <Route path="assets" element={<ProtectedRoute roles={['super_admin', 'hr_manager']}><AssetPage /></ProtectedRoute>} />
+                <Route path="exits" element={<ProtectedRoute roles={['super_admin', 'hr_manager']}><ExitPage /></ProtectedRoute>} />
+                <Route path="exits/:id" element={<ProtectedRoute roles={['super_admin', 'hr_manager']}><ExitDetail /></ProtectedRoute>} />
                 <Route path="recruitment" element={<ProtectedRoute roles={['super_admin', 'hr_manager']}><RecruitmentPage /></ProtectedRoute>} />
                 <Route path="performance" element={<PerformancePage />} />
                 <Route path="projects" element={<ProjectsPage />} />

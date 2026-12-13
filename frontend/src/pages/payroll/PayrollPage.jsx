@@ -228,7 +228,8 @@ const PayrollPage = () => {
   useEffect(() => { fetchPayrolls(); }, [fetchPayrolls]);
   // Reload on every open so new employees / salary changes are picked up
   useEffect(() => {
-    if (isHR && openProcess) employeeApi.getAll({ limit: 200, status: 'active' }).then(({ data }) => setEmployees(data.data)).catch(() => {});
+    // Exited employees stay here so their final month can be processed for the settlement
+    if (isHR && openProcess) employeeApi.getAll({ limit: 200, status: 'active,exited' }).then(({ data }) => setEmployees(data.data)).catch(() => {});
   }, [isHR, openProcess]);
 
   // Load attendance / leave breakdown whenever employee or period changes

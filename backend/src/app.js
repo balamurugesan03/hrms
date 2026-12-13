@@ -34,6 +34,7 @@ const permissionRoutes = require('./routes/permissionRoutes');
 const companyRoutes = require('./routes/companyRoutes');
 const backupRoutes = require('./routes/backupRoutes');
 const projectRoutes = require('./routes/projectRoutes');
+const exitRoutes = require('./routes/exitRoutes');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -95,6 +96,7 @@ app.use('/api/permissions', permissionRoutes);
 app.use('/api/company', companyRoutes);
 app.use('/api/backup', backupRoutes);
 app.use('/api/projects', projectRoutes);
+app.use('/api/exits', exitRoutes);
 
 // 404 handler
 app.use((req, res, next) => {

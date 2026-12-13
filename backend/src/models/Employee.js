@@ -62,7 +62,7 @@ const employeeSchema = new mongoose.Schema(
     aadhaarNumber: { type: String },
     photo: { type: String },
     documents: [documentSchema],
-    status: { type: String, enum: ['active', 'inactive', 'terminated', 'on_leave'], default: 'active' },
+    status: { type: String, enum: ['active', 'inactive', 'terminated', 'on_leave', 'exited'], default: 'active' },
     exitDate: { type: Date },
     exitReason: { type: String },
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },

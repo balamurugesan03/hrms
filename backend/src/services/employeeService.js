@@ -89,7 +89,13 @@ const getEmployees = async (query) => {
   const { page = 1, limit = 10, search, status, department, designation, employmentType } = query;
   const filter = {};
 
-  if (status) filter.status = status;
+  // Exited employees are cut from the list unless asked for ('exited', 'all' or a comma list such as 'active,exited')
+  if (status === 'all') {
+    // every status
+  } else if (status) {
+    const list = String(status).split(',').map((x) => x.trim()).filter(Boolean);
+    filter.status = list.length > 1 ? { $in: list } : list[0];
+  } else filter.status = { $ne: 'exited' };
   if (department) filter.department = department;
   if (designation) filter.designation = designation;
   if (employmentType) filter.employmentType = employmentType;
@@ -157,7 +163,14 @@ const getEmployeeProfile = async (userId) => {
   return Employee.findById(user.employee).populate(POPULATE_FIELDS);
 };
 
-const exportEmployees = async (filter = {}) => {
+const exportEmployees = async (query = {}) => {
+  // Same status rules as the list: exited employees only when asked for
+  const filter = {};
+  if (query.department) filter.department = query.department;
+  if (query.status === 'all') {
+    // every status
+  } else if (query.status) filter.status = { $in: String(query.status).split(',') };
+  else filter.status = { $ne: 'exited' };
   const employees = await Employee.find(filter)
     .populate('department', 'departmentName')
     .populate('designation', 'designationName')

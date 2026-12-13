@@ -29,6 +29,7 @@ import MenuOpenIcon from '@mui/icons-material/MenuOpen';
 import CampaignIcon from '@mui/icons-material/Campaign';
 import BackupIcon from '@mui/icons-material/Backup';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
+import ExitToAppIcon from '@mui/icons-material/ExitToApp';
 
 const NAV_ITEMS = [
   { label: 'Dashboard', icon: <DashboardIcon />, path: '/dashboard', roles: ['super_admin', 'hr_manager', 'employee'] },
@@ -52,6 +53,7 @@ const NAV_ITEMS = [
   { label: 'Payroll', icon: <PaymentsIcon />, path: '/payroll', roles: ['super_admin', 'hr_manager', 'employee'] },
   { label: 'Expenses', icon: <ReceiptIcon />, path: '/expenses', roles: ['super_admin', 'hr_manager', 'employee'] },
   { label: 'Assets', icon: <ComputerIcon />, path: '/assets', roles: ['super_admin', 'hr_manager'] },
+  { label: 'Employee Exit', icon: <ExitToAppIcon />, path: '/exits', roles: ['super_admin', 'hr_manager'] },
   { label: 'Recruitment', icon: <PersonSearchIcon />, path: '/recruitment', roles: ['super_admin', 'hr_manager'] },
   { label: 'Performance', icon: <StarIcon />, path: '/performance', roles: ['super_admin', 'hr_manager', 'employee'] },
   { label: 'Documents', icon: <FolderIcon />, path: '/documents', roles: ['super_admin', 'hr_manager'] },
